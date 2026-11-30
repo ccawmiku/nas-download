@@ -1262,16 +1262,23 @@ progress::-webkit-progress-value {
 .toast > span {
   overflow-wrap: anywhere;
 }
-.modal-backdrop {
+.modal-panel {
   position: fixed;
-  inset: 0;
+  border: 0;
+  color: inherit;
+  padding: 0;
+}
+.modal-panel:not([open]) {
+  display: none;
+}
+.modal-panel::backdrop {
   background: #24243445;
   backdrop-filter: blur(3px);
-  z-index: 50;
-  display: flex;
-  justify-content: flex-end;
 }
 .drawer {
+  inset: 0 0 0 auto;
+  margin: 0 0 0 auto;
+  max-height: none;
   width: 530px;
   max-width: 100%;
   height: 100%;
@@ -1410,10 +1417,19 @@ progress::-webkit-progress-value {
   gap: 23px;
   box-shadow: 0 20px 80px #28264c1f;
 }
+.modal-panel.dialog {
+  max-height: 90dvh;
+  overflow: auto;
+}
+.dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+}
 .dialog .drawer-heading {
   padding: 0 0 17px;
 }
-.dialog > .primary {
+:is(.dialog, .dialog-form) > .primary {
   align-self: flex-end;
 }
 .dialog .panel-description {
@@ -2158,7 +2174,7 @@ progress::-webkit-progress-value {
   .dialog .field textarea {
     font-size: 12px;
   }
-  .dialog > .primary {
+  :is(.dialog, .dialog-form) > .primary {
     font-size: 12px;
   }
   .login-screen .dialog {
