@@ -1,4 +1,4 @@
-FROM python:3.12-bookworm AS builder
+FROM python:3.15-bookworm AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -7,7 +7,7 @@ RUN git clone https://github.com/JoeanAmier/XHS-Downloader.git /xhs-src \
     && rm -rf /xhs-src/.git
 RUN pip install --no-cache-dir --prefix="/install" -r /xhs-src/requirements.txt Pillow==13.0.0
 
-FROM python:3.12-slim-bookworm
+FROM python:3.15-slim-bookworm
 WORKDIR /app
 COPY --from=builder /install /usr/local
 COPY --from=builder /xhs-src/locale /app/locale
