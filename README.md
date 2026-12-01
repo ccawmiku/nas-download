@@ -83,6 +83,8 @@ Web 界面划分为八个功能页，支持可选控制台密码登录：
 2. 参考 [.env.v4.example](.env.v4.example) 创建私有 `.env`，设置 `INTERNAL_API_TOKEN`、`NAS_DOWNLOAD_ROOT`、`NAS_WORKSPACE_HOST`、`NAS_DOWNLOAD_PORT`、`NAS_DOWNLOAD_VERSION` 与 `NAS_SCHEDULER` 等变量。
 3. 全新切换 v4 时以 root 执行一次 [scripts/prepare-v4.sh](scripts/prepare-v4.sh) 初始化 `v4/core`、`v4/execution` 与工作区目录。
 
+控制台默认要求密码登录，升级时继续使用已保存的密码。首次部署或此前未设置密码时，在私有 `.env` 中填入长度为 12–1024 个字符的 `NAS_CONSOLE_INITIAL_PASSWORD`。控制台首次启动保存密码摘要后，可移除此变量并重新创建控制台容器。只在可信内网或已有反向代理鉴权的部署中，可显式设置 `NAS_CONSOLE_AUTH_REQUIRED=false`，继续由控制台设置决定是否启用密码登录。
+
 ### 启动与源码重建
 - **拉取已发布 GHCR 镜像运行**：
   `compose.v4.yml` 默认拉取 `NAS_DOWNLOAD_VERSION=v4.0.14` 对应的五个 GHCR 镜像（推送 `v*` 标签会触发 [.github/workflows/ci.yml](.github/workflows/ci.yml) 构建并发布新标签镜像）：

@@ -33,6 +33,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "TOKEN", "test-key")
     monkeypatch.setenv("NAS_SCHEDULER", "false")
     monkeypatch.setenv("NAS_INITIALIZE_CONFIGS", "false")
+    monkeypatch.setenv("NAS_CONSOLE_AUTH_REQUIRED", "false")
+    monkeypatch.delenv("NAS_CONSOLE_INITIAL_PASSWORD", raising=False)
     monkeypatch.setenv("NAS_MEDIA_ROOTS", str(tmp_path))
     monkeypatch.setitem(server.CONFIG_PATHS, "x", tmp_path / "x-config.json")
     monkeypatch.setitem(server.CONFIG_PATHS, "xhs", tmp_path / "xhs-config.json")
