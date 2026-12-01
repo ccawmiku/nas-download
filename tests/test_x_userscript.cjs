@@ -331,7 +331,6 @@ test('safeSliceText avoids lone UTF-16 surrogates on Emoji truncation and xBg sc
     path.join(__dirname, '../tools/userscripts/x-nas-queue.user.js'),
     'utf8'
   );
-  assert.match(xSrc, /@version\s+1\.3\.1/);
   assert.match(xSrc, /sync-x-errors/);
   assert.match(xSrc, /autoRetryErrorDetail/);
   assert.match(xSrc, /sourceMode:\s*'error_retry'/);

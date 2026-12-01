@@ -58,21 +58,35 @@ Web 界面划分为八个功能页，支持可选控制台密码登录：
 
 ## 油猴脚本一览
 
-全部脚本位于 [tools/userscripts/](tools/userscripts)，需配合 Tampermonkey（建议支持 `@crontab` 与 `GM_openInTab` 的桌面版浏览器）使用：
+全部脚本位于 [tools/userscripts/](tools/userscripts)。推荐使用桌面版脚本猫（ScriptCat），它支持扩展内的配置表单、`@crontab` 和前后台共享存储。Tampermonkey 可用于前台工作台。
 
 | 脚本文件 | 当前版本 | 用途与主要能力 |
 |---|---|---|
-| [x-nas-queue.user.js](tools/userscripts/x-nas-queue.user.js) | `1.3.1` | X 浏览器直推工作台：GraphQL 直链拦截、Quote 方案 A 归档、实时 `tweet_id` 对账与早停、基线导入、NAS 失败列表同步与详情自动重推 |
-| [x-nas-bg.user.js](tools/userscripts/x-nas-bg.user.js) | `1.1.0` | X 每日一次后台自动采集调度脚本（`@crontab * * once * *`）：自动打开点赞页增量推流、轮询 NAS 入队与错误回执 |
-| [xhs-docker-queue.user.js](tools/userscripts/xhs-docker-queue.user.js) | `3.7.1` | 小红书 NAS 下载工作台：点赞/收藏增量对账、滚动实时追捕失败项（`12/18`→`18/18`）并与增量/后台共用早停与重推、单条 `single` 发送、详情抓图直推（方式 A）与 NAS 失败列表联动 |
-| [xhs-nas-bg.user.js](tools/userscripts/xhs-nas-bg.user.js) | `1.1.0` | 小红书每日一次后台自动采集调度脚本（`@crontab * * once * *`）：按配置分类依次巡检点赞与收藏并上报结果 |
+| [x-nas-queue.user.js](tools/userscripts/x-nas-queue.user.js) | `1.3.2` | X 浏览器直推工作台：GraphQL 直链拦截、Quote 方案 A 归档、实时 `tweet_id` 对账与早停、基线导入、NAS 失败列表同步与详情自动重推 |
+| [x-nas-bg.user.js](tools/userscripts/x-nas-bg.user.js) | `1.1.1` | X 每日一次后台自动采集调度脚本（`@crontab * * once * *`）：自动打开点赞页增量推流、轮询 NAS 入队与错误回执 |
+| [xhs-docker-queue.user.js](tools/userscripts/xhs-docker-queue.user.js) | `3.7.2` | 小红书 NAS 下载工作台：点赞/收藏增量对账、滚动实时追捕失败项（`12/18`→`18/18`）并与增量/后台共用早停与重推、单条 `single` 发送、详情抓图直推（方式 A）与 NAS 失败列表联动 |
+| [xhs-nas-bg.user.js](tools/userscripts/xhs-nas-bg.user.js) | `1.1.1` | 小红书每日一次后台自动采集调度脚本（`@crontab * * once * *`）：按配置分类依次巡检点赞与收藏并上报结果 |
 
 详细使用说明另见 [小红书浏览器工作台文档](docs/XHS_BROWSER_WORKBENCH.md)。
 
 ### 安装与授权步骤
-1. 在桌面版浏览器的 Tampermonkey 中，从本仓库 `main` 分支的 [tools/userscripts/](tools/userscripts) 导入对应平台的 `queue`（工作台）与 `bg`（每日后台定时）脚本。
-2. 登录 NAS 控制台进入 **「浏览器推送」** 页面复制授权密钥 `X-NAS-Submit-Token`。
-3. 打开 X 或小红书页面点击右下/左下悬浮按钮打开工作台设置，填入 NAS 主机地址、端口（默认 `14001`）与 `X-NAS-Submit-Token`，保存后测试连通性即可。
+
+1. 从 [tools/userscripts/](tools/userscripts) 导入或原地更新对应平台的 `queue` 工作台。如需每日后台定时，在脚本猫中一同安装或更新相应的 `bg` 脚本。升级后重载已打开的平台页面，已有连接与令牌可直接使用。
+2. 首次配置或更换凭据时，从 NAS 控制台 **「浏览器推送」** 复制 `X-NAS-Submit-Token`，在脚本管理器扩展自己的面板内填写。
+   - **脚本猫**：打开工作台脚本的「配置」，开启「使用此处的 NAS 连接」，填写 NAS 主机、端口和推送令牌，再保存。直连默认部署使用端口 `14001`，HTTPS 默认端口可留空。接收路径默认分别为 `/api/x/direct` 和 `/api/xhs/links`。 [脚本猫配置说明](https://docs.scriptcat.org/docs/dev/config/)
+   - **Tampermonkey**：从扩展图标打开「管理面板」，在全局「设置 → 通用」将配置模式设为「高级」。首次安装先在平台工作台保存一次采集设置，让扩展建立该脚本的存储，再刷新管理面板。点击工作台脚本名称并进入「存储」。在现有 JSON 对象的顶层合并以下键，保留已有条目，点击「保存」。键名中的点是键名的一部分，`nas.enabled` 使用布尔值。小红书将示例的 `nas.path` 改为 `/api/xhs/links`。 [Tampermonkey 存储说明](https://www.tampermonkey.net/faq.php?q=Q400)
+
+     ```json
+     {
+       "nas.enabled": true,
+       "nas.host": "https://nas.example.com",
+       "nas.port": "",
+       "nas.path": "/api/x/direct",
+       "nas.token": "在扩展存储中替换为推送令牌"
+     }
+     ```
+
+3. 重载平台页面，在工作台中测试推送连通性。若扩展首次询问跨域访问权限，核对目标并仅允许自己的 NAS 主机。采集和调度选项仍在工作台里保存。扩展连接开关关闭时，脚本会沿用原有连接和令牌。
 
 ---
 
@@ -140,4 +154,5 @@ cd frontend && npm ci && npm run build
 
 # 5. 可选：安装 Node playwright 与 chromium 后运行浏览器冒烟测试
 node tests/xhs_browser_smoke.cjs
+node tests/userscript_connection_smoke.cjs
 ```
