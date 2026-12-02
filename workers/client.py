@@ -47,16 +47,17 @@ class Client:
 
 
 class ExecutionLease:
-    def __init__(self, table, identifier, identity):
+    def __init__(self, table, identifier, identity, *, client=None):
         self.path = "/internal/execution/" + table + "/" + identifier
         self.identity = dict(identity)
         self.stop = threading.Event()
+        self.client = client
 
     def __enter__(self):
         def beat():
             while not self.stop.wait(15):
                 try:
-                    Client().request(self.path, self.identity)
+                    (self.client or Client()).request(self.path, self.identity)
                 except Exception:
                     pass
 

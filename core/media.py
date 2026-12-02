@@ -3,11 +3,15 @@ from __future__ import annotations
 import json
 import hashlib
 import os
+import re
 import subprocess
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 from PIL import Image, ImageFile
+
+from .archive import open_regular, sync_directory
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".ts"}
 
@@ -292,36 +296,61 @@ def convert(source, ffmpeg="ffmpeg", ffprobe="ffprobe", retries=1):
     )
 
 
-def publish(source: Path, chosen: Path, target: Path, journal=None):
+def publish(
+    source: Path, chosen: Path, target: Path, journal=None, *, directory=None, incoming=None
+):
     from .config import read_json, write_json
     import secrets
 
     target = target.with_suffix(chosen.suffix) if chosen != source else target
-    target.parent.mkdir(parents=True, exist_ok=True)
+    if directory is None:
+        directory = target.parent
+        directory.mkdir(parents=True, exist_ok=True)
     previous = read_json(journal) if journal else {}
+    temporary = Path(previous.pop("temporary")) if previous.get("temporary") else None
+    if temporary and (
+        temporary.parent == target.parent
+        and re.fullmatch(
+            r"\." + re.escape(target.name) + r"\.[0-9a-f]{16}\.publishing",
+            temporary.name,
+        )
+    ):
+        (directory / temporary.name).unlink(missing_ok=True)
+        sync_directory(directory)
     if previous.get("destination") and previous.get("sha256"):
         saved = Path(previous["destination"])
-        if saved.is_file() and saved.stat().st_size == previous.get("bytes"):
-            with saved.open("rb") as stream:
+        try:
+            with open_regular(directory / saved.name) as stream:
                 if (
-                    hashlib.file_digest(stream, "sha256").hexdigest()
+                    os.fstat(stream.fileno()).st_size == previous.get("bytes")
+                    and hashlib.file_digest(stream, "sha256").hexdigest()
                     == previous["sha256"]
                 ):
-                    if previous.get("temporary"):
-                        Path(previous["temporary"]).unlink(missing_ok=True)
+                    sync_directory(directory)
                     return saved
-    stage = target.with_name(
+        except FileNotFoundError:
+            pass
+    stage = directory / (
         "." + target.name + "." + secrets.token_hex(8) + ".publishing"
     )
+    if journal:
+        # Persist the temporary name before writing so restart can remove
+        # an incomplete copy as well as resume an already-linked archive.
+        for key in ("destination", "sha256", "bytes"):
+            previous.pop(key, None)
+        previous["temporary"] = str(target.parent / stage.name)
+        write_json(journal, previous)
     try:
         digest = hashlib.sha256()
-        with chosen.open("rb") as incoming, stage.open("xb") as outgoing:
-            while chunk := incoming.read(1024 * 1024):
+        input_file = nullcontext(incoming) if incoming is not None else chosen.open("rb")
+        with input_file as stream, stage.open("xb") as outgoing:
+            expected_size = os.fstat(stream.fileno()).st_size
+            while chunk := stream.read(1024 * 1024):
                 digest.update(chunk)
                 outgoing.write(chunk)
             outgoing.flush()
             os.fsync(outgoing.fileno())
-        if stage.stat().st_size != chosen.stat().st_size:
+        if stage.stat().st_size != expected_size:
             raise MediaError("入库大小不一致")
         original, index = target, 0
         while True:
@@ -335,24 +364,18 @@ def publish(source: Path, chosen: Path, target: Path, journal=None):
                     {
                         **previous,
                         "destination": str(target),
-                        "temporary": str(stage),
                         "sha256": digest.hexdigest(),
                         "bytes": stage.stat().st_size,
                     },
                 )
             try:
                 # Link makes a complete file visible atomically, and never replaces another file.
-                os.link(stage, target)
+                os.link(stage, directory / target.name)
                 break
             except FileExistsError:
                 index += 1
         stage.unlink()
-        if os.name != "nt":
-            descriptor = os.open(target.parent, os.O_RDONLY)
-            try:
-                os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
+        sync_directory(directory)
         return target
     finally:
         stage.unlink(missing_ok=True)

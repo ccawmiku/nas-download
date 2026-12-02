@@ -376,6 +376,8 @@ class Store:
             if key in patch:
                 patch[key] = json.dumps(patch[key], ensure_ascii=False)
         with self.connect() as db:
+            if table == "assets":
+                db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 f"SELECT * FROM {table} WHERE id=? AND owner=? AND attempt=?",
                 (identifier, owner, attempt),
