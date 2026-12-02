@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
+from .archive import ASSET_ID, receipt_path
 from .config import (
     CONFIG_PATHS,
     DEFAULTS,
@@ -1455,6 +1456,65 @@ def bypass_claim(payload: dict):
     return {"job": job, "settings": settings()}
 
 
+@app.get("/internal/archive/{identifier}")
+def archive_plan(identifier: str):
+    if not ASSET_ID.fullmatch(identifier):
+        raise HTTPException(404)
+    with store.connect() as db:
+        row = db.execute("SELECT * FROM assets WHERE id=?", (identifier,)).fetchone()
+    if not row:
+        raise HTTPException(404)
+    if row["state"] not in {"publishing", "interrupted", "complete"}:
+        raise HTTPException(409, "入库任务不在可恢复状态")
+    root = Path(settings()["workspace_root"]).resolve()
+    keys = ("source", "original_target", "target") if row["state"] == "complete" else (
+        "source", "original_target"
+    )
+    try:
+        canonical = all(allowed_path(row[key]) == Path(row[key]) for key in keys)
+    except (OSError, RuntimeError):
+        canonical = False
+    if not canonical:
+        raise HTTPException(422, "入库任务路径已变更")
+    source, target = Path(row["source"]), Path(row["original_target"])
+    if root not in source.parents or target.is_relative_to(root):
+        raise HTTPException(422, "入库任务的工作区或归档目录无效")
+    return {"job": store.decode(row), "workspace_root": str(root)}
+
+
+@app.post("/internal/archive/{identifier}")
+def authorize_archive(identifier: str, payload: dict):
+    if not ASSET_ID.fullmatch(identifier):
+        raise HTTPException(404)
+    owner, attempt = payload.get("owner"), payload.get("attempt")
+    if not isinstance(owner, str) or not owner or type(attempt) is not int or attempt < 1:
+        raise HTTPException(422, "无效的入库任务身份")
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT state FROM assets WHERE id=? AND owner=? AND attempt=?",
+            (identifier, owner, attempt),
+        ).fetchone()
+        if (
+            not row
+            or row["state"] not in {"publishing", "interrupted", "complete"}
+            or not receipt_path(store.path.parent, identifier, attempt).is_file()
+        ):
+            raise HTTPException(409, "入库任务或收据已过期")
+        if row["state"] != "complete":
+            now = time.time()
+            if db.execute(
+                "SELECT 1 FROM assets WHERE id<>? AND state IN ('processing','publishing') AND lease>=?",
+                (identifier, now),
+            ).fetchone():
+                raise HTTPException(409, "另一个入库任务正在运行")
+            db.execute(
+                "UPDATE assets SET state='publishing',lease=?,updated=? WHERE id=?",
+                (now + 90, now, identifier),
+            )
+        return {"state": row["state"]}
+
+
 @app.get("/internal/failed/{platform}")
 def failed_records(platform: str, page: int = 1):
     return store.page("records", page, 100, platform, "failed")
@@ -1813,11 +1873,15 @@ def asset_file(identifier: str):
 @app.post("/api/assets/{identifier}/{action}")
 def asset_action(identifier: str, action: str):
     with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM assets WHERE id=?", (identifier,)).fetchone()
         if not row:
             raise HTTPException(404)
         source = allowed_path(row["source"])
-        if source.with_name(".archive-" + identifier + ".json").is_file():
+        if (
+            receipt_path(store.path.parent, identifier, row["attempt"]).is_file()
+            or source.with_name(".archive-" + identifier + ".json").is_file()
+        ):
             raise HTTPException(409, "文件正在恢复入库记录，请先恢复处理服务")
         if action == "retry" and row["platform"] not in PLATFORMS:
             raise HTTPException(409, "该平台已移除，无法重试")

@@ -1,8 +1,8 @@
 # NAS Download v4
 
-面向自托管 NAS 的五平台自动化下载与媒体归档中心，统一管理 **Telegram**、**小红书**、**X**、**Pixiv** 与 **抖音** 的增量采集、浏览器直推、去重对账、工作区转码与媒体预览。
+为自托管 NAS 集中管理 Telegram、小红书、X、Pixiv 和抖音下载。控制台用于配置平台和调度、提交链接、查看任务与归档记录，以及重试失败项；X 和小红书也可从已登录的浏览器提交下载。
 
-v4 采用五容器解耦架构，将控制台与调度状态集中在核心服务，并与固定上游版本的平台下载引擎及独立媒体转码工作区隔离：
+## 部署
 
 | 服务 | 镜像文件 | 主要职责 |
 |---|---|---|
@@ -93,9 +93,9 @@ Web 界面划分为八个功能页，支持可选控制台密码登录：
 ## 部署、构建与升级
 
 ### 目录与环境准备
-1. 编排文件为 [compose.v4.yml](compose.v4.yml)，仅向外发布控制台端口 `14001`。运行配置、凭证、Cookie、session、SQLite 状态库与媒体目录全部留在宿主 NAS 私有路径，不提交至仓库。
-2. 参考 [.env.v4.example](.env.v4.example) 创建私有 `.env`，设置 `INTERNAL_API_TOKEN`、`NAS_DOWNLOAD_ROOT`、`NAS_WORKSPACE_HOST`、`NAS_DOWNLOAD_PORT`、`NAS_DOWNLOAD_VERSION` 与 `NAS_SCHEDULER` 等变量。
-3. 全新切换 v4 时以 root 执行一次 [scripts/prepare-v4.sh](scripts/prepare-v4.sh) 初始化 `v4/core`、`v4/execution` 与工作区目录。
+1. 编排文件为 [compose.v4.yml](compose.v4.yml)，使用 Linux amd64 发布镜像，仅向外发布控制台端口 `14001`。媒体服务默认映射 `/dev/dri/renderD128` 用于 Intel QSV 转码，部署前请确认设备及权限。运行配置、凭证、Cookie、session、SQLite 状态库与媒体目录全部留在宿主 NAS 私有路径，不提交至仓库。
+2. 参考 [.env.v4.example](.env.v4.example) 创建私有 `.env`（可先运行 `cp .env.v4.example .env`），设置 `INTERNAL_API_TOKEN`、`NAS_DOWNLOAD_ROOT`、`NAS_WORKSPACE_HOST`、`NAS_DOWNLOAD_PORT`、`NAS_DOWNLOAD_VERSION` 与 `NAS_SCHEDULER` 等变量。验证期间可用 `NAS_SCHEDULER=false` 暂停核心定时调度。
+3. 全新切换 v4 时以 root 执行一次 [scripts/prepare-v4.sh](scripts/prepare-v4.sh) 初始化 `v4/core`、`v4/execution` 与工作区目录；脚本要求已有 `platforms/`、`telegram/` 数据目录。旧版迁移前应准备状态目录并备份配置、会话和平台数据库，详见[迁移与回退](docs/V4_MIGRATION.md)。
 
 ### 启动与源码重建
 - **拉取已发布 GHCR 镜像运行**：
@@ -130,7 +130,7 @@ Web 界面划分为八个功能页，支持可选控制台密码登录：
 
 ## 本地验证与测试
 
-在提交或打包前可执行以下验证命令：
+CI 使用 Python 3.12 和 Node.js 22。在虚拟环境中安装本地测试依赖后，可执行以下验证命令：
 
 ```sh
 # 1. Python 语法与单元测试
@@ -156,3 +156,5 @@ cd frontend && npm ci && npm run build
 node tests/xhs_browser_smoke.cjs
 node tests/userscript_connection_smoke.cjs
 ```
+
+Telegram 有单独的[运行与测试说明](services/telegram/README.md)。五个镜像的构建和导入检查见 [GitHub Actions](.github/workflows/ci.yml)。保留原版 Compose、`_integrated/` 和 `_src/`，用于旧版验证及部分引擎代码；上游来源见 [PROVENANCE.md](PROVENANCE.md)。
