@@ -1,6 +1,6 @@
 # v3.0.3 → v4
 
-v4.0.3 已提供五个 GHCR 镜像。升级须先使用隔离数据验证，并备份正式状态；不要直接运行旧的 v2/v1 迁移脚本。
+v4 使用五个 GHCR 镜像。升级前先在隔离数据上验证所选 v4 版本，并备份正式状态。v3 到 v4 的部署使用本页流程。
 
 ## 已有 NAS
 
@@ -13,7 +13,7 @@ prepare-v4.sh 只创建新状态/工作区目录，不替换凭证、不修改�
 1. 完成隔离验证，确认网页、归档路径、上游依赖与核显运行正常。
 2. 等当前生产下载完成。停止旧的 nas-download、nas-download-telegram、nas-download-xhs-api，避免两个实例使用同一 session 或并发写平台数据库。
 3. 保存旧 Compose、私有 .env、容器定义及全部 config/state/session/Volume 的一致性备份。备份只留在 NAS 私有目录。
-4. 保留旧内部令牌。v4 的 `INTERNAL_API_TOKEN` 从私有 `.env` 读取。把 `NAS_DOWNLOAD_VERSION` 改为要部署的 v4 版本，并保留旧 v3 示例文件用于回退。当前源码默认要求统一控制台密码。已有统一控制台密码继续有效，仅保存过旧 Telegram 密码或首次从 v3 迁移时，请在私有 `.env` 中设置 `NAS_CONSOLE_INITIAL_PASSWORD`。
+4. 保留旧内部令牌；v4 的 `INTERNAL_API_TOKEN` 从私有 `.env` 读取。把 `NAS_DOWNLOAD_VERSION` 改为已完成隔离验证的 v4 镜像标签，当前示例见 [.env.v4.example](../.env.v4.example)，并将 v3 的部署配置保留在回退备份中。v4 默认要求统一控制台密码登录；已有统一控制台密码继续有效，旧 `TELEGRAM_ADMIN_PASSWORD` 不会自动用作控制台密码。首次部署或此前未设置统一控制台密码时，请在私有 `.env` 中设置 `NAS_CONSOLE_INITIAL_PASSWORD`。
 5. 运行准备脚本，再 `docker compose -f compose.v4.yml up -d --no-build`。新版本只发布控制台 14001，Telegram/XHS 仅内部访问。先以 `NAS_SCHEDULER=false` 完成记录导入和连接验收，再恢复定时任务；迁移时应按旧任务的下一次运行时间写入 `due:x`、`due:pixiv`、`due:douyin`，避免切换后立即全量触发。
 6. 首次启动只读取旧记录数据库，并将 Telegram JSON 一次性导入 SQLite。首轮收藏同步正常下载未完成内容，按连续已下载记录结束，并保存来源边界；不扫描旧媒体。
    旧小红书队列数据库没有文件清单，迁移保留来源/状态，按约定不补扫历史素材；历史文件预览不会凭空补齐。小红书队列检查周期也会迁移，可在其平台设置中修改。
