@@ -3,7 +3,7 @@ import { Download, Search, ArrowRight } from "lucide-react";
 import { names, stamp } from "../format";
 
 import { useData } from "../hooks/useData";
-import { Empty, Panel, Pager } from "../ui/primitives";
+import { Empty, Panel, DataStatus, Pager } from "../ui/primitives";
 
 export function Logs() {
   const [platform, setPlatform] = useState(""),
@@ -20,7 +20,7 @@ export function Logs() {
     <>
       <div className="page-title">
         <div>
-          <h1>日志</h1>
+          <h1>系统日志</h1>
           <p>默认仅显示最近 {limit} 行。全部记录按页查看或下载排查。</p>
         </div>
         <a
@@ -56,15 +56,16 @@ export function Logs() {
           <label className="search">
             <Search size={15} />
             <input
+              aria-label="搜索日志内容"
               placeholder="搜索日志内容"
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
           </label>
         </div>
-        {error && <p className="inline-error">{error}</p>}
+        {error && data && <p className="inline-error" role="alert">{error}</p>}
         <div className="log-view">
-          {data?.items.length ? (
+          {!data ? <DataStatus loading="正在读取日志…" error={error} /> : data.items.length ? (
             [...data.items].reverse().map((r: any) => (
               <div className={`log-line ${r.level}`} key={r.id}>
                 <time>{stamp(r.created)}</time>

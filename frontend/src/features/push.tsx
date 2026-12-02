@@ -1,9 +1,10 @@
+import { ConfirmDialog } from "../ui/dialogs";
 import { useState } from "react";
 import { ArrowUpRight, ArrowRight, RefreshCw, Copy, KeyRound, Eye, EyeOff } from "lucide-react";
 import { names, pushStatusNames, pushSourceNames, stamp } from "../format";
 import { refresh, api, type Act, type Open } from "../api";
 import { useData } from "../hooks/useData";
-import { Badge, Mark, Empty, Panel, PushBadge, Pager } from "../ui/primitives";
+import { Badge, Mark, Empty, Panel, DataStatus, PushBadge, Pager } from "../ui/primitives";
 
 export function PushPlatformCard({
   platform,
@@ -11,12 +12,14 @@ export function PushPlatformCard({
   open,
   onDetail,
   baselineCount,
+  compact = false,
 }: {
   platform: "x" | "xhs";
   summary: any;
   open: Open;
   onDetail?: () => void;
   baselineCount?: number;
+  compact?: boolean;
 }) {
   const last = summary?.last_push;
   const okToday = (summary?.today_success_count || 0) > 0;
@@ -52,7 +55,12 @@ export function PushPlatformCard({
         </div>
         <span className={`push-pill ${pillClass}`}>{pillText}</span>
       </div>
-      {last ? (
+      {compact ? (
+        <div className="push-card-foot">
+          <small>{last ? `最近 ${stamp(last.created)}` : "暂无推送回执"}</small>
+          <button className="link-button" onClick={onDetail}>推送明细 <ArrowRight size={13} /></button>
+        </div>
+      ) : last ? (
         <div className="push-card-body">
           <div className="push-card-meta">
             <span className="chip">{pushSourceNames[last.source_mode] || last.source_mode}</span>
@@ -122,13 +130,20 @@ function PushTokenCard({
   const [token, setToken] = useState("");
   const [revealed, setRevealed] = useState(false);
   const [copyLabel, setCopyLabel] = useState("复制 Token");
+  const [rotationPending, setRotationPending] = useState(false);
+  const [tokenError, setTokenError] = useState("");
 
   async function revealOrLoad() {
-    if (!token) {
-      const res = await api("/api/browser-push/token");
-      setToken(res.token || "");
+    setTokenError("");
+    try {
+      if (!token) {
+        const res = await api("/api/browser-push/token");
+        setToken(res.token || "");
+      }
+      setRevealed(true);
+    } catch (error) {
+      setTokenError((error as Error).message);
     }
-    setRevealed(true);
   }
 
   async function copyToken() {
@@ -161,13 +176,6 @@ function PushTokenCard({
   }
 
   async function rotateToken() {
-    if (
-      !window.confirm(
-        "轮换后旧 Token 将立即失效（并返回 401），需同步更新 Chrome ScriptCat 脚本设置里的授权 Token。确认轮换吗？",
-      )
-    ) {
-      return;
-    }
     const res = act
       ? await act("/api/browser-push/token/rotate", {})
       : await api("/api/browser-push/token/rotate", {});
@@ -191,7 +199,7 @@ function PushTokenCard({
             {copyLabel}
           </button>
           {!compact && (
-            <button onClick={rotateToken}>
+            <button onClick={() => setRotationPending(true)}>
               <KeyRound size={15} />
               轮换 Token
             </button>
@@ -201,8 +209,9 @@ function PushTokenCard({
     >
       <p className="panel-description">
         无论管理页是否开启密码，浏览器推送接口均强制校验{" "}
-        <code>X-NAS-Submit-Token</code>。请在 Chrome 的「X 浏览器直推工作台」与「小红书 NAS 下载工作台」填写同一份 Token。
+        <code>X-NAS-Submit-Token</code>。请在 Tampermonkey 或脚本猫扩展的设置中填写 Token。
       </p>
+      {tokenError && <p className="inline-error" role="alert">{tokenError}</p>}
       {token && (
         <div className="oauth-row">
           <input
@@ -234,6 +243,15 @@ function PushTokenCard({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        spec={rotationPending ? {
+          title: "轮换浏览器推送 Token？",
+          description: "旧 Token 会立即失效。请在脚本管理器扩展的设置中更新 X 和小红书的 Token。",
+          primaryLabel: "确认轮换",
+          onPrimary: rotateToken,
+        } : null}
+        onClose={() => setRotationPending(false)}
+      />
     </Panel>
   );
 }
@@ -264,9 +282,9 @@ export function BrowserPushCenter({
     <>
       <div className="page-title">
         <div>
-          <h1>浏览器推送监控</h1>
+          <h1>浏览器采集</h1>
           <p>
-            实时查看 Chrome ScriptCat 向 NAS 上报的每次推送、每日例行无新增检查、401 授权错误及下游任务执行情况。
+            查看 X 和小红书的推送结果、授权异常及后续下载任务。
           </p>
         </div>
         <button onClick={refresh}>
@@ -274,7 +292,7 @@ export function BrowserPushCenter({
           立即刷新
         </button>
       </div>
-      {error && <div className="notice warning">{error}</div>}
+      {error && data && <div className="notice warning" role="alert">{error}</div>}
       <div className="push-summary-grid">
         <PushPlatformCard
           platform="x"
@@ -284,9 +302,12 @@ export function BrowserPushCenter({
         />
         <PushPlatformCard platform="xhs" summary={summary.xhs} open={open} />
       </div>
-      <PushTokenCard act={act} />
+      <details className="disclosure">
+        <summary>推送授权与接口</summary>
+        <PushTokenCard act={act} />
+      </details>
       <Panel
-        title="Chrome → NAS 推送历史流水"
+        title="推送流水"
         extra={
           <div className="filter-pills">
             {[
@@ -297,6 +318,7 @@ export function BrowserPushCenter({
               <button
                 key={val || "all"}
                 className={platform === val ? "active" : ""}
+                aria-pressed={platform === val}
                 onClick={() => {
                   setPlatform(val);
                   setPage(1);
@@ -309,7 +331,7 @@ export function BrowserPushCenter({
         }
       >
         {!data ? (
-          <div className="loading">正在读取浏览器推送记录…</div>
+          <DataStatus loading="正在读取推送流水…" error={error} />
         ) : history.items.length ? (
           <div className="push-history-list">
             {history.items.map((row: any) => (

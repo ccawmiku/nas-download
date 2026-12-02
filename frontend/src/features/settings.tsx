@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { SlidersHorizontal, Plus, ArrowRight, X as Close, Check, ShieldCheck, RotateCcw, Radio } from "lucide-react";
+import { Plus, ArrowRight, X as Close, Check, ShieldCheck, RotateCcw, Radio } from "lucide-react";
 import { names, stamp } from "../format";
 import { type Act } from "../api";
 import { useData } from "../hooks/useData";
-import { Mark, Panel, Switch, Field } from "../ui/primitives";
+import { Mark, Panel, Switch, Field, DataStatus } from "../ui/primitives";
 import { type ConfirmSpec, ConfirmDialog } from "../ui/dialogs";
 import { BrowserPush } from "./push";
 import { definitions, hidden } from "../fields";
@@ -29,6 +29,20 @@ function Notifications({ act }: { act: Act }) {
     </div>
   </Panel>;
 }
+const systemSections = {
+  access: "登录与访问",
+  alerts: "异常告警",
+  push: "浏览器授权",
+  maintenance: "日志与工作区",
+} as const;
+
+function jumpToSetting(id: string) {
+  const section = document.getElementById(id);
+  if (section instanceof HTMLDetailsElement) section.open = true;
+  (section?.querySelector("summary") ?? section)?.focus();
+  section?.scrollIntoView({ block: "start" });
+}
+
 export function Settings({
   initial,
   act,
@@ -38,10 +52,13 @@ export function Settings({
   act: Act;
   go: (s: string) => void;
 }) {
-  const [tab, setTab] = useState(initial || "telegram");
+  const [tab, setTab] = useState(initial === "general" || Object.hasOwn(names, initial) ? initial : "telegram");
+  const [section, setSection] = useState<keyof typeof systemSections>("access");
+  const general = tab === "general";
+  const canSave = !general || section === "access" || section === "maintenance";
   const prefs = useData("/api/settings", 30000);
   const config = useData(
-    "/api/platforms/" + (names[tab] ? tab : "telegram") + "/settings",
+    general ? null : "/api/platforms/" + tab + "/settings",
     30000,
   );
   const [draft, setDraft] = useState<Record<string, any>>({}),
@@ -162,10 +179,10 @@ export function Settings({
     <>
       <div className="page-title">
         <div>
-          <h1>平台与设置</h1>
-          <p>账号、下载行为、浏览器直推和归档策略都在这里管理。</p>
+          <h1>{general ? "系统设置" : "平台配置"}</h1>
+          <p>{general ? "管理访问权限、浏览器授权、告警与维护选项。" : "按平台管理账号、同步来源、处理策略和下载参数。"}</p>
         </div>
-        <div className="button-group">
+        {canSave && <div className="button-group">
           <span className={`dirty-pill ${dirty ? "dirty" : ""}`}>
             {dirty ? "有未保存修改" : "设置已同步"}
           </span>
@@ -178,40 +195,32 @@ export function Settings({
           <button
             className="primary"
             onClick={save}
-            disabled={!preferences || !config.value}
+            disabled={!preferences || (!general && !config.value)}
           >
             <Check size={16} />
             保存设置
           </button>
-        </div>
+        </div>}
       </div>
       <div className="settings-layout">
-        <aside className="settings-nav">
-          {Object.entries(names).map(([k, v]) => (
-            <button
-              className={tab === k ? "selected" : ""}
-              key={k}
-              onClick={() => setTab(k)}
-            >
-              <Mark platform={k} />
-              {v}
+        <nav className="settings-nav" aria-label={general ? "系统设置分类" : "平台列表"}>
+          {general ? (Object.keys(systemSections) as (keyof typeof systemSections)[]).map(key => (
+            <button key={key} className={section === key ? "selected" : ""} aria-pressed={section === key} onClick={() => setSection(key)}>
+              {systemSections[key]}
+            </button>
+          )) : Object.entries(names).map(([key, name]) => (
+            <button key={key} className={tab === key ? "selected" : ""} aria-pressed={tab === key} onClick={() => setTab(key)}>
+              <Mark platform={key} />{name}
             </button>
           ))}
-          <button
-            className={tab === "general" ? "selected" : ""}
-            onClick={() => setTab("general")}
-          >
-            <SlidersHorizontal size={19} />
-            通用设置
-          </button>
-        </aside>
+        </nav>
         <div className="settings-main">
-          {(config.error || prefs.error) && (
+          {preferences && (general || config.value) && (config.error || prefs.error) && (
             <div className="notice warning">{config.error || prefs.error}</div>
           )}
           {preferences && tab === "general" ? (
             <>
-              <Panel title="登录与访问">
+              {section === "access" && <Panel title="登录与访问">
                 {preferences.auth_required ? (
                   <p>部署配置要求密码登录。</p>
                 ) : (
@@ -232,9 +241,10 @@ export function Settings({
                   value={password}
                   onChange={setPassword}
                 />
-              </Panel>
-              <BrowserPush />
-              <Notifications act={act} />
+              </Panel>}
+              {section === "push" && <BrowserPush />}
+              <div hidden={section !== "alerts"}><Notifications act={act} /></div>
+              {section === "maintenance" && <>
               <Panel title="日志预览">
                 <Field
                   spec={{
@@ -279,16 +289,26 @@ export function Settings({
                   </div>
                 </dl>
               </Panel>
-              <div className="save-bar">
+              </>}
+              {canSave && <div className="save-bar">
                 <span>登录和日志设置保存后生效。</span>
                 <button className="primary" onClick={save}>
                   <Check size={16} />
                   保存设置
                 </button>
-              </div>
+              </div>}
             </>
           ) : preferences && config.value && names[tab] ? (
             <>
+              <nav className="related-nav" aria-label="本页平台配置分区">
+                <button onClick={() => jumpToSetting("platform-policy")}>处理与调度</button>
+                {tab !== "telegram" && <button onClick={() => jumpToSetting("platform-credential")}>账号凭证</button>}
+                {tab === "douyin" && <button onClick={() => jumpToSetting("platform-sources")}>同步来源</button>}
+                {Object.keys(definitions[tab] || {}).map((title, index) => (
+                  <button key={title} onClick={() => jumpToSetting("platform-group-" + index)}>{title}</button>
+                ))}
+                {!!advanced.length && <button onClick={() => jumpToSetting("platform-advanced")}>高级参数</button>}
+              </nav>
               {(tab === "x" || tab === "xhs") && (
                 <div className="callout-banner">
                   <Radio size={18} />
@@ -308,7 +328,7 @@ export function Settings({
                   </button>
                 </div>
               )}
-              <Panel title={names[tab] + " · 处理方式"}>
+              <Panel id="platform-policy" title={names[tab] + " · 处理与调度"}>
                 <Switch
                   label="通过工作区处理新媒体"
                   hint="不可用时直接入库。此开关不扫描或转换历史文件。"
@@ -384,7 +404,7 @@ export function Settings({
               </Panel>
               {tab !== "telegram" &&
                 (tab === "x" || tab === "xhs" ? (
-                  <details className="legacy-collapse">
+                  <details className="legacy-collapse" id="platform-credential">
                     <summary>
                       备用 / 历史方式：账号 Cookie 凭证（使用 Chrome 直推时无需配置）
                     </summary>
@@ -438,7 +458,7 @@ export function Settings({
                     </Panel>
                   </details>
                 ) : (
-                  <Panel title="账号凭证">
+                  <Panel id="platform-credential" title="账号凭证">
                     <div className="credential-status">
                       <ShieldCheck size={17} />
                       {config.value.credential_set
@@ -511,7 +531,7 @@ export function Settings({
                   </Panel>
                 ))}
               {tab === "douyin" && (
-                <Panel title="同步来源">
+                <Panel id="platform-sources" title="同步来源">
                   <p className="panel-description">
                     每个来源单独记录同步边界。默认不回查历史。
                   </p>
@@ -616,8 +636,8 @@ export function Settings({
                   </button>
                 </Panel>
               )}
-              {Object.entries(definitions[tab] || {}).map(([group, specs]) => (
-                <Panel key={group} title={group}>
+              {Object.entries(definitions[tab] || {}).map(([group, specs], index) => (
+                <Panel key={group} id={"platform-group-" + index} title={group}>
                   <div className="fields-grid">
                     {specs.map((s) => (
                       <Field
@@ -637,7 +657,7 @@ export function Settings({
                 </Panel>
               ))}
               {!!advanced.length && (
-                <details className="advanced">
+                <details className="advanced" id="platform-advanced">
                   <summary>高级下载参数与目录</summary>
                   <p className="panel-description">
                     同页管理较少使用的参数；内部 Web 服务和旧的停止条件已移除。
@@ -678,7 +698,7 @@ export function Settings({
               </div>
             </>
           ) : (
-            <div className="loading">正在读取设置…</div>
+            <DataStatus loading="正在读取设置…" error={config.error || prefs.error} />
           )}
         </div>
       </div>

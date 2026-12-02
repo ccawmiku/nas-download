@@ -22,6 +22,7 @@ export function Drawer({
       ? `/api/detail/${selection.kind === "asset" ? "assets" : "tasks"}/${selection.row.id}`
       : null,
   );
+  const [fileIndex, setFileIndex] = useState(0);
   if (!selection) return null;
   const { kind } = selection;
   const row = live.value || selection.row;
@@ -32,11 +33,13 @@ export function Drawer({
         row.metadata?.title ||
         row.target?.split(/[\\/]/).pop() ||
         row.source_id;
+  const recordFiles: string[] = kind === "record" && Array.isArray(row.files) ? row.files : [];
+  const hasFiles = recordFiles.length > 0;
   const mediaUrl =
     kind === "asset"
       ? `/api/assets/${row.id}/file`
-      : kind === "record" && Array.isArray(row.files) && row.files.length
-        ? `/api/records/${row.platform}/${encodeURIComponent(row.source_id)}/file`
+      : hasFiles
+        ? `/api/records/${row.platform}/${encodeURIComponent(row.source_id)}/file?index=${fileIndex}`
         : kind === "telegram" && row.url
           ? row.url.replace(/^\/telegram\//, "/api/telegram/")
           : null;
@@ -44,10 +47,10 @@ export function Drawer({
     kind === "asset"
       ? row.target
       : kind === "record"
-        ? row.files?.[0] || ""
+        ? recordFiles[fileIndex] || ""
         : row.file_name || "";
   const video = /\.(mp4|mkv|mov|webm|m4v)$/i.test(path || ""),
-    image = /\.(jpg|jpeg|png|webp|gif)$/i.test(path || "");
+    image = /\.(jpg|jpeg|png|webp|gif|bmp|avif)$/i.test(path || "");
   return (
     <Modal className="drawer" label="记录详情" onDismiss={close} dismissOnBackdrop>
       <div className="drawer-heading">
@@ -75,12 +78,22 @@ export function Drawer({
         ) : (
           <>
             <Badge state={kind === "task" ? taskOutcome(row).state : row.state || row.status} />
+            {recordFiles.length > 1 && (
+              <label className="media-file-select">
+                预览文件
+                <select aria-label="预览文件" value={fileIndex} onChange={event => setFileIndex(Number(event.target.value))}>
+                  {recordFiles.map((file, index) => (
+                    <option value={index} key={index}>{index + 1}. {file.split(/[\\/]/).pop()}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             {mediaUrl && (
               <div className="media-preview">
                 {video ? (
-                  <video controls preload="metadata" src={mediaUrl} />
+                  <video key={mediaUrl} controls preload="metadata" playsInline src={mediaUrl} />
                 ) : image ? (
-                  <img src={mediaUrl} alt={title} />
+                  <img src={mediaUrl} alt={title} decoding="async" />
                 ) : (
                   <a
                     className="button"
@@ -121,12 +134,12 @@ export function Drawer({
                 打开 Pixiv 授权页面 <ArrowUpRight size={15} />
               </a>
             )}
-            {!!row.files?.length && (
-              <Panel title="文件列表">
-                {row.files.map((file: string, index: number) => (
+            {hasFiles && (
+              <Panel title={`文件列表 · ${recordFiles.length}`}>
+                {recordFiles.map((file, index) => (
                   <a
                     className="file-link"
-                    key={file}
+                    key={index}
                     href={`/api/records/${row.platform}/${encodeURIComponent(row.source_id)}/file?index=${index}`}
                     target="_blank"
                     rel="noreferrer"
@@ -230,6 +243,7 @@ export function AddLinks({ close, act }: { close: () => void; act: Act }) {
         <label className="field">
           <span>平台</span>
           <select
+            aria-label="平台"
             value={platform}
             onChange={(e) => {
               setPlatform(e.target.value);

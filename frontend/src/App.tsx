@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
-import { House, Download, Layers3, Images, SlidersHorizontal, ScrollText, Plus, RefreshCw, X as Close, Menu, Check, TriangleAlert, LogOut, Send } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Plus, RefreshCw, X as Close, Menu, Check, TriangleAlert, ChevronRight } from "lucide-react";
 import { refresh, api, type Act, type Open } from "./api";
 import { useData } from "./hooks/useData";
 import { Logo } from "./ui/primitives";
 import { BrowserPushCenter } from "./features/push";
-import { Home } from "./features/overview";
+import { Home, Updates } from "./features/overview";
 import { Downloads } from "./features/downloads";
 import { Collection } from "./features/collection";
 import { Errors } from "./features/errors";
@@ -13,16 +13,9 @@ import { Settings } from "./features/settings";
 import { Drawer, AddLinks } from "./features/taskDialogs";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
 
-const nav = [
-  ["home", "总览", House],
-  ["push", "浏览器推送", Send],
-  ["downloads", "下载", Download],
-  ["workspace", "工作区", Layers3],
-  ["records", "媒体记录", Images],
-  ["errors", "错误列表", TriangleAlert],
-  ["settings", "平台与设置", SlidersHorizontal],
-  ["logs", "日志", ScrollText],
-] as const;
+import { Modal } from "./ui/dialogs";
+import { Navigation, navigationItem } from "./ui/Navigation";
+import { ThemeControl } from "./ui/ThemeControl";
 
 export function App() {
   const [route, setRoute] = useState(location.hash.slice(1) || "home"),
@@ -38,16 +31,22 @@ export function App() {
     [add, setAdd] = useState(false),
     [busy, setBusy] = useState(0);
   const [active, parameter] = route.split(":");
+  const current = navigationItem(route);
+  const main = useRef<HTMLElement>(null);
+  const pendingPageFocus = useRef(false);
   const overviewBadge = useData(
     auth?.authenticated ? "/api/overview" : null,
-    15000,
+    current.key === "home" ? 5000 : 15000,
   );
   const pushErrorCount =
     Number(overviewBadge.value?.browser_push?.x?.today_error_count || 0) +
     Number(overviewBadge.value?.browser_push?.xhs?.today_error_count || 0);
   const taskAlertCount = Number(overviewBadge.value?.counts?.errors || 0);
   function go(next: string) {
-    location.hash = next;
+    if (next !== route) {
+      pendingPageFocus.current = true;
+      location.hash = next;
+    }
     setMenu(false);
     setSelection(null);
   }
@@ -65,6 +64,19 @@ export function App() {
       window.removeEventListener("nas-unauthorized", check);
     };
   }, []);
+  useEffect(() => {
+    if (!pendingPageFocus.current) return;
+    pendingPageFocus.current = false;
+    window.scrollTo(0, 0);
+    main.current?.focus({ preventScroll: true });
+  }, [route]);
+  useEffect(() => {
+    if (!menu) return;
+    const desktop = matchMedia("(min-width: 761px)");
+    const closeOnDesktop = () => { if (desktop.matches) setMenu(false); };
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  }, [menu]);
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => setNotice(null), 8000);
@@ -96,8 +108,8 @@ export function App() {
     return (
       <div className="boot-screen">
         <Logo />
-        <h1>NAS自动下载</h1>
-        <p>{notice?.text || "正在连接控制台…"}</p>
+        <h1>NAS Download</h1>
+        <p role={notice?.error ? "alert" : "status"}>{notice?.text || "正在连接控制台…"}</p>
       </div>
     );
   if (auth.bootstrap_required)
@@ -105,7 +117,7 @@ export function App() {
       <div className="login-screen">
         <div className="dialog">
           <Logo />
-          <h1>初始化 NAS自动下载</h1>
+          <h1>初始化 NAS Download</h1>
           <p>请在部署环境中设置 NAS_CONSOLE_INITIAL_PASSWORD 并重新创建控制台容器，然后刷新此页面。</p>
         </div>
       </div>
@@ -127,7 +139,7 @@ export function App() {
           }}
         >
           <Logo />
-          <h1>登录 NAS自动下载</h1>
+          <h1>登录 NAS Download</h1>
           <p>使用控制台密码登录。</p>
           <input
             aria-label="登录密码"
@@ -143,74 +155,55 @@ export function App() {
         </form>
       </div>
     );
+  const navigation = {
+    route,
+    counts: { push: pushErrorCount, errors: taskAlertCount },
+    go,
+    logout: auth.enabled ? async () => {
+      try {
+        await api("/api/auth/logout", {});
+        setAuth(await api("/api/auth/status"));
+        setMenu(false);
+      } catch (error) {
+        setNotice({ text: (error as Error).message, error: true });
+      }
+    } : undefined,
+  };
+
   return (
     <div className="app-shell">
-      <aside className={`sidebar ${menu ? "open" : ""}`}>
-        <a className="brand" href="#home">
-          <Logo />
-          <span>
-            NAS自动下载<small>媒体下载与归档</small>
-          </span>
-        </a>
-        <nav>
-          {nav.map(([key, label, Icon]) => {
-            const count =
-              key === "push"
-                ? pushErrorCount
-                : key === "errors"
-                  ? taskAlertCount
-                  : 0;
-            return (
-              <button
-                className={active === key ? "active" : ""}
-                key={key}
-                onClick={() => go(key)}
-              >
-                <Icon size={19} />
-                <span className="nav-label">{label}</span>
-                {count > 0 && <span className="nav-badge">{count}</span>}
-              </button>
-            );
-          })}
-        </nav>
-        <div className="sidebar-bottom">
-          <span>
-            <i />
-            个人 NAS
-          </span>
-          <small>v4 · 工作区重建版</small>
-          {auth.enabled && (
-            <button
-              className="link-button"
-              onClick={async () => {
-                await api("/api/auth/logout", {});
-                setAuth(await api("/api/auth/status"));
-              }}
-            >
-              <LogOut size={15} />
-              退出登录
-            </button>
-          )}
-        </div>
-      </aside>
-      {menu && <div className="nav-overlay" onClick={() => setMenu(false)} />}
+      <a className="skip-link" href="#console-content" onClick={(event) => {
+        event.preventDefault();
+        main.current?.focus();
+      }}>跳到主要内容</a>
+      <aside className="sidebar"><Navigation {...navigation} /></aside>
+      {menu && (
+        <Modal id="mobile-navigation" className="mobile-navigation" label="导航" onDismiss={() => setMenu(false)} dismissOnBackdrop>
+          <button className="icon-button nav-close" data-initial-focus aria-label="关闭导航" onClick={() => setMenu(false)}>
+            <Close size={20} />
+          </button>
+          <Navigation {...navigation} />
+        </Modal>
+      )}
       <div className="main-shell">
         <header className="topbar">
           <div>
             <button
               className="icon-button mobile-menu"
               aria-label="打开导航"
-              onClick={() => setMenu(!menu)}
+              aria-expanded={menu}
+              aria-controls={menu ? "mobile-navigation" : undefined}
+              onClick={() => setMenu(true)}
             >
               <Menu size={21} />
             </button>
-            <span>{nav.find((n) => n[0] === active)?.[1] || "总览"}</span>
-            <span className="topbar-divider">/</span>
-            <small>NAS自动下载</small>
+            <span className="breadcrumb-group">{current.group}</span>
+            <ChevronRight size={13} className="breadcrumb-separator" aria-hidden="true" />
+            <strong>{current.title}</strong>
           </div>
           <div>
             <span className="refresh-status">
-              {busy ? "正在执行…" : "每 5 秒更新"}
+              {busy ? "正在执行…" : "自动刷新"}
             </span>
             <button
               className="icon-button"
@@ -219,16 +212,17 @@ export function App() {
             >
               <RefreshCw size={17} className={busy ? "spinning" : ""} />
             </button>
+            <ThemeControl />
             <button className="top-add" onClick={() => setAdd(true)}>
               <Plus size={17} />
               <span>添加链接</span>
             </button>
           </div>
         </header>
-        <main>
+        <main id="console-content" ref={main} tabIndex={-1}>
           <ErrorBoundary resetKey={route}>
             {active === "home" ? (
-              <Home {...{ act, go, open }} />
+              <Home {...{ act, go, open }} overview={overviewBadge} />
             ) : active === "push" ? (
               <BrowserPushCenter
                 key={route}
@@ -248,19 +242,18 @@ export function App() {
             ) : active === "records" ? (
               <Collection key="records" kind="records" {...{ act, open }} />
             ) : active === "errors" ? (
-              <Errors act={act} />
+              <Errors act={act} go={go} />
             ) : active === "settings" ? (
               <Settings key={route} initial={parameter} act={act} go={go} />
+            ) : active === "updates" ? (
+              <Updates act={act} overview={overviewBadge} />
             ) : active === "logs" ? (
               <Logs />
             ) : (
-              <Home {...{ act, go, open }} />
+              <Home {...{ act, go, open }} overview={overviewBadge} />
             )}
           </ErrorBoundary>
         </main>
-        <footer className="app-footer">
-          NAS自动下载 <span>新内容增量同步 · 硬件处理 · 自动归档</span>
-        </footer>
       </div>
       {notice && (
         <div
@@ -278,7 +271,7 @@ export function App() {
           </button>
         </div>
       )}
-      <Drawer {...{ selection, act }} close={() => setSelection(null)} />
+      {selection && <Drawer {...{ selection, act }} close={() => setSelection(null)} />}
       {add && <AddLinks close={() => setAdd(false)} act={act} />}
     </div>
   );

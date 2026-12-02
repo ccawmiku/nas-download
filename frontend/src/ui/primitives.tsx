@@ -1,3 +1,4 @@
+import { refresh } from "../api";
 import { type ReactNode } from "react";
 import { Search, ChevronLeft, ChevronRight, FolderOpen } from "lucide-react";
 import { names, initials, stateNames, pushStatusNames } from "../format";
@@ -36,19 +37,30 @@ export function Empty({
     </div>
   );
 }
+export function DataStatus({ loading, error }: { loading: string; error?: string }) {
+  return error ? (
+    <div className="data-status notice warning" role="alert">
+      <span>{error}</span>
+      <button type="button" onClick={refresh}>重新加载</button>
+    </div>
+  ) : <div className="loading" role="status">{loading}</div>;
+}
+
 export function Panel({
+  id,
   title,
   extra,
   children,
   className = "",
 }: {
+  id?: string;
   title: string;
   extra?: ReactNode;
   children: ReactNode;
   className?: string;
 }) {
   return (
-    <section className={`panel ${className}`}>
+    <section className={`panel ${className}`} id={id} tabIndex={id ? -1 : undefined} aria-label={id ? title : undefined}>
       <div className="panel-heading">
         <h2>{title}</h2>
         {extra}
@@ -106,7 +118,7 @@ export function Pager({
   onPage: (n: number) => void;
 }) {
   return (
-    <div className="pager">
+    <nav className="pager" aria-label="结果分页">
       <span>共 {total} 条</span>
       <div>
         <button
@@ -129,7 +141,7 @@ export function Pager({
           <ChevronRight size={17} />
         </button>
       </div>
-    </div>
+    </nav>
   );
 }
 export function FilterBar({
@@ -140,6 +152,7 @@ export function FilterBar({
   state,
   setState,
   states,
+  extra,
 }: {
   platform: string;
   setPlatform: (s: string) => void;
@@ -148,12 +161,14 @@ export function FilterBar({
   state: string;
   setState: (s: string) => void;
   states: string[];
+  extra?: ReactNode;
 }) {
   return (
     <div className="filters">
       <div className="chips">
         <button
           className={!platform ? "selected" : ""}
+          aria-pressed={!platform}
           onClick={() => setPlatform("")}
         >
           全部平台
@@ -161,6 +176,7 @@ export function FilterBar({
         {Object.entries(names).map(([key, name]) => (
           <button
             className={platform === key ? "selected" : ""}
+            aria-pressed={platform === key}
             key={key}
             onClick={() => setPlatform(key)}
           >
@@ -172,7 +188,7 @@ export function FilterBar({
         <label className="search">
           <Search size={15} />
           <input
-            aria-label="搜索"
+            aria-label="搜索名称、路径或内容"
             placeholder="搜索名称、路径或内容"
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -190,6 +206,7 @@ export function FilterBar({
             </option>
           ))}
         </select>
+        {extra}
       </div>
     </div>
   );

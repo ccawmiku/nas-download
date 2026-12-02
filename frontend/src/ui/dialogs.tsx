@@ -11,12 +11,14 @@ export type ConfirmSpec = {
   cancelLabel?: string;
 };
 export function Modal({
+  id,
   label,
   className,
   onDismiss,
   dismissOnBackdrop = false,
   children,
 }: {
+  id?: string;
   label: string;
   className: string;
   onDismiss: () => void;
@@ -34,6 +36,7 @@ export function Modal({
   return (
     <dialog
       ref={ref}
+      id={id}
       className={`modal-panel ${className}`}
       aria-label={label}
       onCancel={(event) => {
@@ -74,7 +77,7 @@ export function ConfirmDialog({
       </div>
       <div className="notice warning">{spec.description}</div>
       <div className="button-group" style={{ justifyContent: "flex-end", flexWrap: "wrap" }}>
-        <button type="button" onClick={onClose}>
+        <button type="button" data-initial-focus onClick={onClose}>
           {spec.cancelLabel || "取消"}
         </button>
         {spec.secondaryLabel && spec.onSecondary && (

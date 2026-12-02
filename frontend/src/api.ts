@@ -7,9 +7,11 @@ export async function api(
   path: string,
   body?: unknown,
   method = "POST",
+  signal?: AbortSignal,
 ): Promise<any> {
   const response = await fetch(path, {
     cache: "no-store",
+    signal,
     ...(body === undefined
       ? {}
       : {

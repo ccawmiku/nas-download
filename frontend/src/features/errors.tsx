@@ -3,9 +3,9 @@ import { ArrowUpRight } from "lucide-react";
 import { names, stamp } from "../format";
 import { type Act } from "../api";
 import { useData } from "../hooks/useData";
-import { Mark, Empty, Panel, Pager } from "../ui/primitives";
+import { Mark, Empty, Panel, DataStatus, Pager } from "../ui/primitives";
 
-export function Errors({ act }: { act: Act }) {
+export function Errors({ act, go }: { act: Act; go: (route: string) => void }) {
   const [page, setPage] = useState(1), [q, setQ] = useState(""), [platform, setPlatform] = useState("");
   const { value: data, error } = useData(`/api/errors?page=${page}&platform=${platform}&q=${encodeURIComponent(q)}`);
   useEffect(() => setPage(1), [q, platform]);
@@ -13,19 +13,28 @@ export function Errors({ act }: { act: Act }) {
     if (data && page > 1 && !data.items.length) setPage(page - 1);
   }, [data, page]);
   return <>
-    <div className="page-title"><div><h1>错误列表</h1>
+    <div className="page-title"><div><h1>失败恢复</h1>
       <p>集中查看五个平台的下载错误。X 仅收录重试 3 轮后仍失败的内容；其他平台保留原有重试策略。</p>
     </div></div>
+    <nav className="related-nav" aria-label="按异常来源排查">
+      <span>其他异常</span>
+      <button onClick={() => go("push")}>推送与授权</button>
+      <button onClick={() => go("downloads")}>下载任务</button>
+      <button onClick={() => go("downloads:telegram")}>Telegram 连接</button>
+      <button onClick={() => go("workspace")}>工作区处理</button>
+      <button onClick={() => go("logs")}>系统日志</button>
+    </nav>
     <Panel title={`${names[platform] || "全部平台"}下载错误${data ? ` · ${data.total}` : ""}`}>
       <div className="filters">
         <div className="chips">
           {[["", "全部平台"], ...Object.entries(names)].map(([key, name]) => (
-            <button className={platform === key ? "selected" : ""} key={key} onClick={() => setPlatform(key)}>{name}</button>
+            <button className={platform === key ? "selected" : ""} aria-pressed={platform === key} key={key} onClick={() => setPlatform(key)}>{name}</button>
           ))}
         </div>
         <input aria-label="搜索错误链接" placeholder="搜索链接、名称或失败原因" value={q} onChange={e => setQ(e.target.value)} />
       </div>
-      {error && <p className="inline-error">{error}</p>}
+      {!data && <DataStatus loading="正在读取下载错误…" error={error} />}
+      {error && data && <p className="inline-error" role="alert">{error}</p>}
       {data?.items.map((row: any) => {
         const raw = row.metadata.url || "";
         const url = /^https?:\/\//i.test(raw) ? raw : row.platform === "x" ? `https://x.com/i/web/status/${encodeURIComponent(row.source_id)}` : "";

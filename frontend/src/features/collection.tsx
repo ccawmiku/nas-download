@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, LayoutGrid, List, Film, ArrowRight, ShieldCheck, Cpu, FolderOpen } from "lucide-react";
 import { names, stamp, bytes } from "../format";
 import { type Act, type Open } from "../api";
 import { useData } from "../hooks/useData";
-import { Badge, Mark, Empty, Panel, Pager, FilterBar } from "../ui/primitives";
+import { Badge, Mark, Empty, Panel, Pager, FilterBar, DataStatus } from "../ui/primitives";
 import { type ConfirmSpec, ConfirmDialog } from "../ui/dialogs";
 
 
@@ -41,6 +41,41 @@ function pickRecordPreview(row: any) {
   };
 }
 
+const supportsLazyMedia = "loading" in HTMLMediaElement.prototype;
+
+function VideoThumbnail({ src }: { src: string }) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const element = video.current;
+    if (!element || supportsLazyMedia) return;
+    if (!("IntersectionObserver" in window)) {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: "240px" });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  return <video
+    ref={video}
+    src={supportsLazyMedia || visible ? src : undefined}
+    {...(supportsLazyMedia ? { loading: "lazy" } : {})}
+    width={320}
+    height={180}
+    muted
+    preload="metadata"
+    playsInline
+  />;
+}
+
 function RecordThumb({
   preview,
   title,
@@ -74,7 +109,7 @@ function RecordThumb({
     );
   }
   if (preview.kind === "video" && src) {
-    return <video src={src} muted preload="metadata" playsInline />;
+    return <VideoThumbnail key={src} src={src} />;
   }
   return (
     <div className="record-thumb-empty">
@@ -151,6 +186,7 @@ export function Collection({
   const [platform, setPlatform] = useState(""),
     [state, setState] = useState(""),
     [q, setQ] = useState(""),
+    [mediaType, setMediaType] = useState(""),
     [page, setPage] = useState(1),
     [confirmSpec, setConfirmSpec] = useState<ConfirmSpec | null>(null),
     [view, setView] = useState<"waterfall" | "list">(() => {
@@ -171,19 +207,25 @@ export function Collection({
   const { value: data, error } = useData(
     `/api/${kind}?page=${page}&platform=${platform}&state=${state}&q=${encodeURIComponent(q)}`,
   );
-  const status = useData("/api/workspace");
+  const status = useData(kind === "assets" ? "/api/workspace" : null);
   useEffect(() => setPage(1), [platform, state, q]);
   const workspace = kind === "assets";
-  const items: any[] = Array.isArray(data?.items) ? data.items : [];
+  const records: any[] = Array.isArray(data?.items) ? data.items : [];
+  const items = workspace || !mediaType ? records : records.filter(record => {
+    const files: string[] = Array.isArray(record.files) ? record.files : [];
+    const hasImage = files.some(file => IMAGE_EXT_RE.test(file));
+    const hasVideo = files.some(file => VIDEO_EXT_RE.test(file));
+    return mediaType === "image" ? hasImage : mediaType === "video" ? hasVideo : !hasImage && !hasVideo;
+  });
   return (
     <>
       <div className="page-title">
         <div>
-          <h1>{workspace ? "工作区" : "媒体记录"}</h1>
+          <h1>{workspace ? "处理工作区" : "媒体归档"}</h1>
           <p>
             {workspace
               ? "新媒体完成转换和校验后自动入库；此处没有暂停操作。"
-              : "独立于同步停止边界，记录每份内容的下载和归档结果。"}
+              : "按作品查看归档结果、预览媒体和访问原始文件。"}
           </p>
         </div>
         {workspace && (
@@ -191,11 +233,11 @@ export function Collection({
             className={`health-pill ${status.value?.available ? "online" : ""}`}
           >
             <i />
-            {status.value?.available ? "自动处理中" : "不可用时直接入库"}
+            {status.value ? (status.value.available ? "处理服务在线" : "处理服务离线 · 直接入库") : status.error || "正在读取工作区状态…"}
           </span>
         )}
       </div>
-      {workspace && (
+      {workspace && status.value && (
         <div className="workspace-savings">
           <strong>
             累计已减少存储占用{" "}
@@ -238,6 +280,7 @@ export function Collection({
               <button
                 type="button"
                 className={view === "waterfall" ? "selected" : ""}
+                aria-pressed={view === "waterfall"}
                 onClick={() => toggleView("waterfall")}
               >
                 <LayoutGrid size={14} />
@@ -246,6 +289,7 @@ export function Collection({
               <button
                 type="button"
                 className={view === "list" ? "selected" : ""}
+                aria-pressed={view === "list"}
                 onClick={() => toggleView("list")}
               >
                 <List size={14} />
@@ -257,6 +301,14 @@ export function Collection({
       >
         <FilterBar
           {...{ platform, setPlatform, q, setQ, state, setState }}
+          extra={!workspace && (
+            <select aria-label="筛选本页媒体类型" value={mediaType} onChange={event => setMediaType(event.target.value)}>
+              <option value="">本页全部类型</option>
+              <option value="image">含图片</option>
+              <option value="video">含视频</option>
+              <option value="other">其他或无文件</option>
+            </select>
+          )}
           states={
             workspace
               ? [
@@ -271,8 +323,8 @@ export function Collection({
               : ["processing", "complete", "failed"]
           }
         />
-        {error && <p className="inline-error">{error}</p>}
-        {items.length ? (
+        {error && data && <p className="inline-error" role="alert">{error}</p>}
+        {!data ? <DataStatus loading="正在读取媒体记录…" error={error} /> : items.length ? (
           !workspace && view === "waterfall" ? (
             <div className="records-masonry">
               {items.map((r: any) => {
@@ -285,8 +337,8 @@ export function Collection({
                   <article
                     className={`record-card ${r.state || ""}`}
                     key={`${r.platform}:${r.source_id}`}
-                    onClick={() => open("record", r)}
                   >
+                    <button className="record-open" aria-label={`预览 ${fileTitle}`} onClick={() => open("record", r)} />
                     <div className="record-thumb">
                       <RecordThumb
                         preview={preview}
@@ -410,9 +462,9 @@ export function Collection({
           )
         ) : (
           <Empty
-            title={workspace ? "工作区已清空" : "还没有媒体记录"}
+            title={mediaType ? "本页没有匹配的媒体" : workspace ? "工作区已清空" : "还没有媒体记录"}
             text={
-              workspace
+              mediaType ? "可以切换类型，或继续浏览其他页。" : workspace
                 ? "Telegram 与小红书默认进入工作区；其他平台可在设置中开启。"
                 : "首次同步建立新内容边界，不扫描历史媒体。"
             }

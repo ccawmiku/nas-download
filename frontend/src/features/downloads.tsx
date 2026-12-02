@@ -3,7 +3,7 @@ import { Plus } from "lucide-react";
 import { names, stopText, kinds, stamp } from "../format";
 import { type Act, type Open } from "../api";
 import { useData } from "../hooks/useData";
-import { Badge, Mark, Empty, Panel, Pager, FilterBar } from "../ui/primitives";
+import { Badge, Mark, Empty, Panel, DataStatus, Pager, FilterBar } from "../ui/primitives";
 import { type ConfirmSpec, ConfirmDialog } from "../ui/dialogs";
 import { Telegram } from "./telegram";
 import { taskOutcome } from "../taskOutcome";
@@ -26,15 +26,15 @@ export function Downloads({
     [page, setPage] = useState(1),
     [confirmSpec, setConfirmSpec] = useState<ConfirmSpec | null>(null);
   const { value: data, error } = useData(
-    `/api/tasks?page=${page}&platform=${platform}&state=${state}&q=${encodeURIComponent(q)}`,
+    tab === "tasks" ? `/api/tasks?page=${page}&platform=${platform}&state=${state}&q=${encodeURIComponent(q)}` : null,
   );
   useEffect(() => setPage(1), [platform, q, state]);
   return (
     <>
       <div className="page-title">
         <div>
-          <h1>下载</h1>
-          <p>同步任务与机器人下载，共用一套管理界面。</p>
+          <h1>下载任务</h1>
+          <p>跟踪平台任务与 Telegram 实时下载。</p>
         </div>
         <button className="primary" onClick={add}>
           <Plus size={16} />
@@ -44,12 +44,14 @@ export function Downloads({
       <div className="tabs">
         <button
           className={tab === "tasks" ? "selected" : ""}
+          aria-pressed={tab === "tasks"}
           onClick={() => setTab("tasks")}
         >
           平台任务
         </button>
         <button
           className={tab === "telegram" ? "selected" : ""}
+          aria-pressed={tab === "telegram"}
           onClick={() => setTab("telegram")}
         >
           Telegram 实时下载
@@ -112,8 +114,8 @@ export function Downloads({
               "cancelled",
             ]}
           />
-          {error && <p className="inline-error">{error}</p>}
-          {data?.items.length ? (
+          {error && data && <p className="inline-error" role="alert">{error}</p>}
+          {!data ? <DataStatus loading="正在读取任务" error={error} /> : data.items.length ? (
             <div className="data-list">
               {data.items.map((r: any) => (
                 <div className="data-row" key={r.id}>

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小红书 · NAS 下载工作台
 // @namespace    xhs_downloader
-// @version      3.7.2
+// @version      3.7.3
 // @description  点赞和收藏按作品 ID 向 NAS 增量对账、实时追捕失败作品新鲜链接（如 12/18→18/18）、连续已归档早停与流式推送，支持失败作品自动重推、详情抓图直推与每日后台回执
 // @match        https://www.xiaohongshu.com/*
 // @match        https://xiaohongshu.com/*
@@ -1740,58 +1740,275 @@ nas:
         }
     };
 
-    document.querySelectorAll('#nas-xhs-workbench').forEach(node => node.remove());
+    if (document.getElementById("nas-xhs-workbench")) return;
     const host = document.createElement('div');
     host.id = 'nas-xhs-workbench';
     const shadow = host.attachShadow({mode: 'open'});
     shadow.innerHTML = `<style>
-:host{all:initial;font:14px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC",sans-serif;color:#202736}
-*{box-sizing:border-box}button,input,select{font:inherit}
-button{cursor:pointer;border:1px solid #e2e6ee;background:#fff;color:#384153;border-radius:10px;padding:9px 12px;transition:background .15s}
-button:hover:not(:disabled){background:#f1f4f9}button:disabled{opacity:.45;cursor:default}
-button.primary{background:#e94465;color:white;border-color:#e94465}button.primary:hover:not(:disabled){background:#d63757}
-button.quiet{border:0;background:transparent;padding:4px 8px;color:#64748b}
-input,select{border:1px solid #dce1e9;border-radius:9px;padding:9px;background:white;color:#273045;min-width:0}
-input:focus,button:focus-visible,select:focus{outline:2px solid #eb718b;outline-offset:2px}
-.launch{position:fixed;left:24px;bottom:28px;z-index:2147483646;background:#e94465;color:white;border:0;box-shadow:0 6px 24px #63263730;border-radius:18px;padding:13px 18px;font-weight:650;transition:background .2s}
-.launch.pill-done{background:#059669}
-.panel{position:fixed;left:24px;bottom:88px;width:450px;max-width:calc(100vw - 24px);max-height:calc(100vh - 112px);z-index:2147483646;border:1px solid #e3e7ee;border-radius:22px;background:#f8fafc;box-shadow:0 20px 80px #1c294630;overflow:auto}
-.hidden{display:none!important}
-header{padding:19px 22px 15px;display:flex;align-items:center;justify-content:space-between;background:#fff;position:sticky;top:0;z-index:2;border-bottom:1px solid #edf0f5}
-h2{font-size:18px;letter-spacing:-.4px;margin:2px 0}
-small,.muted{color:#64748b;font-size:12px}
-.brand{font-size:10px;letter-spacing:2px;color:#e94465;font-weight:750}
-.body{padding:16px;display:grid;gap:14px}
-.box{background:white;border:1px solid #e7ebf1;border-radius:15px;padding:14px}
-.row{display:flex;gap:8px;align-items:center}.spread{justify-content:space-between}.grow{flex:1;min-width:0}
-.tabs{display:flex;gap:5px;margin-top:8px}.tabs button{flex:1;padding:8px 4px}
-.active{background:#fdebf0!important;color:#cf3655!important;border-color:#f8ccd6!important}
-h3{font-size:14px;margin:0 0 9px}p{margin:6px 0 12px}
-label{display:grid;gap:5px;margin:8px 0;font-size:12px;color:#475569}
-label.inline{display:flex;align-items:center;gap:8px;margin:6px 0}
-.cut{background:#fff4f6;border:1px solid #f9dde4;border-radius:10px;padding:10px;margin:10px 0;overflow-wrap:anywhere}
-.err-prog{border-radius:10px;padding:9px 11px;font-size:12px;margin:6px 0 8px;background:#fff7ed;color:#9a3412;border:1px solid #fed7aa}
-.err-prog.done{background:#ecfdf5;color:#047857;border-color:#a7f3d0}
-.err-prog.idle{background:#f1f5f9;color:#475569;border-color:#e2e8f0}
-.err-badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;font-weight:600;margin-left:6px}
-.err-badge.ready{background:#dcfce7;color:#166534}.err-badge.pending{background:#e0f2fe;color:#0369a1}.err-badge.wait{background:#f1f5f9;color:#64748b}
-.list{max-height:310px;overflow:auto;margin-top:10px}
-.note{display:flex;gap:10px;padding:10px 0;border-top:1px solid #edf0f5;align-items:center}
-.cover{width:48px;height:60px;border-radius:8px;object-fit:cover;background:#eff2f6}
-.title{font-size:13px;overflow-wrap:anywhere}.note button{font-size:11px;padding:5px 7px}
-.actions{display:flex;gap:5px;margin-top:6px}.tag{font-size:10px;color:#df4564}
-#status{white-space:pre-wrap;overflow-wrap:anywhere;padding:11px 13px;border-radius:10px;background:#edf2f8;font-size:12px;color:#334155}
-#status.error{color:#b72b43;background:#fff0f2}
-details summary{cursor:pointer;color:#475569;font-size:13px;font-weight:600}
-progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decoration:none}
-@media(max-width:500px){.panel{left:12px;bottom:80px}.launch{left:12px;bottom:18px}}
+/* BEGIN GENERATED WORKBENCH STYLES */
+:host {
+  color-scheme: light dark;
+  --ui-font: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --ui-mono: "SFMono-Regular", Consolas, ui-monospace, monospace;
+  --ui-text: 0.875rem;
+  --ui-caption: 0.75rem;
+  --ui-space-1: 4px;
+  --ui-space-2: 8px;
+  --ui-space-3: 12px;
+  --ui-space-4: 16px;
+  --ui-control: 36px;
+  --ui-icon: 17px;
+  --ui-radius: 6px;
+  --ui-panel-radius: 9px;
+  --ui-duration: 140ms;
+  --ui-canvas: #f4f6f2;
+  --ui-surface: #ffffff;
+  --ui-subtle: #edf1ec;
+  --ui-text-color: #1b2826;
+  --ui-muted: #4f625b;
+  --ui-border: #d5ded7;
+  --ui-control-border: #87988f;
+  --ui-accent: #006b5d;
+  --ui-accent-fill: #086459;
+  --ui-accent-hover: #075349;
+  --ui-on-accent: #ffffff;
+  --ui-accent-soft: #deefe8;
+  --ui-danger: #a12233;
+  --ui-danger-soft: #fcecef;
+  --ui-success: #196744;
+  --ui-success-soft: #e6f4e9;
+  --ui-warning: #835007;
+  --ui-warning-soft: #fff1d7;
+  --ui-info: #285e95;
+  --ui-info-soft: #e9f2fa;
+  --ui-focus: #007e70;
+  --ui-overlay: #111d1bb0;
+  --ui-shadow: 0 12px 40px #172e2729;
+}
+
+@media (prefers-color-scheme: dark) {
+  :host {
+    color-scheme: dark;
+    --ui-canvas: #121917;
+    --ui-surface: #1b2522;
+    --ui-subtle: #25322d;
+    --ui-text-color: #edf5f0;
+    --ui-muted: #b1c2b9;
+    --ui-border: #384940;
+    --ui-control-border: #74877d;
+    --ui-accent: #78dac5;
+    --ui-accent-fill: #86decb;
+    --ui-accent-hover: #a7e9dc;
+    --ui-on-accent: #102d24;
+    --ui-accent-soft: #203b33;
+    --ui-danger: #ffabb5;
+    --ui-danger-soft: #462830;
+    --ui-success: #92dbaf;
+    --ui-success-soft: #243e31;
+    --ui-warning: #f2cf88;
+    --ui-warning-soft: #423823;
+    --ui-info: #a7cef7;
+    --ui-info-soft: #24364a;
+    --ui-focus: #91e8d4;
+    --ui-overlay: #020b09bd;
+    --ui-shadow: 0 12px 40px #0007;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :host { --ui-duration: 0ms; }
+}
+
+:host {
+  all: initial;
+  display: block !important;
+  position: static !important;
+  transform: none !important;
+  font: var(--ui-text)/1.5 var(--ui-font);
+  color: var(--ui-text-color);
+  --workbench-edge: clamp(10px, 2vw, 24px);
+  --workbench-launch-height: 42px;
+}
+*, *::before, *::after { box-sizing: border-box; }
+button, input, select { font: inherit; margin: 0; }
+button {
+  cursor: pointer;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface);
+  color: var(--ui-text-color);
+  border-radius: var(--ui-radius);
+  min-height: var(--ui-control);
+  padding: 5px 9px;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  font-weight: 590;
+  transition: background-color var(--ui-duration);
+}
+button:hover:not(:disabled) { background: var(--ui-subtle); border-color: var(--ui-control-border); }
+button:disabled { opacity: .52; cursor: not-allowed; }
+button.primary, button.accent, button.launch {
+  color: var(--ui-on-accent);
+  background: var(--ui-accent-fill);
+  border-color: var(--ui-accent-fill);
+}
+button.primary:hover:not(:disabled), button.accent:hover:not(:disabled), button.launch:hover:not(:disabled) {
+  background: var(--ui-accent-hover);
+}
+button.quiet { background: transparent; color: var(--ui-accent); border-color: transparent; }
+input, select {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--ui-control-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+  color: var(--ui-text-color);
+  padding: 6px 8px;
+  accent-color: var(--ui-accent);
+}
+input[type="checkbox"] { width: 16px; min-height: 16px; flex: none; }
+:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+
+.launch, .panel { position: fixed; z-index: 2147483646; }
+:host(#nas-x-workbench) :is(.launch, .panel) { inset-inline-end: var(--workbench-edge); }
+:host(#nas-xhs-workbench) :is(.launch, .panel) { inset-inline-start: var(--workbench-edge); }
+button.launch {
+  inset-block-end: max(var(--workbench-edge), env(safe-area-inset-bottom));
+  block-size: var(--workbench-launch-height);
+  padding-inline: 12px;
+  box-shadow: var(--ui-shadow);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.launch.pill-done { background: var(--ui-success); color: var(--ui-surface); }
+.panel {
+  inset-block-end: calc(max(var(--workbench-edge), env(safe-area-inset-bottom)) + var(--workbench-launch-height) + 8px);
+  width: min(470px, calc(100vw - 2 * var(--workbench-edge)));
+  max-height: calc(100vh - 2 * var(--workbench-edge) - 56px);
+  max-height: calc(100dvh - 2 * var(--workbench-edge) - 56px);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-panel-radius);
+  background: var(--ui-canvas);
+  box-shadow: var(--ui-shadow);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block-start: 150px;
+  container-type: inline-size;
+}
+.hidden { display: none !important; }
+header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  border-block-end: 1px solid var(--ui-border);
+  background: var(--ui-surface);
+}
+.header-main { padding: 10px 12px 5px; }
+.brand { color: var(--ui-accent); font-size: var(--ui-caption); font-weight: 750; }
+h2, h3, p { margin: 0; }
+h2 { font-size: 1rem; }
+h3 { font-size: var(--ui-text); }
+small, .muted { color: var(--ui-muted); font-size: var(--ui-caption); }
+.section-links { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px 8px; }
+.section-links button { min-height: 28px; padding-inline: 8px; }
+.body { padding: var(--ui-space-2); display: grid; gap: var(--ui-space-2); }
+.box {
+  display: grid;
+  min-width: 0;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-3);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-panel-radius);
+  overflow-wrap: anywhere;
+}
+.row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.spread { justify-content: space-between; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.row > input.grow { flex-basis: 120px; }
+.row > label.grow { flex: 1 1 100px; }
+.tabs { display: flex; gap: 4px; padding: 3px; border-radius: var(--ui-radius); background: var(--ui-subtle); }
+.tabs button { flex: 1; }
+.tabs button.active {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  border-color: var(--ui-accent);
+}
+.cut, .err-prog {
+  background: var(--ui-subtle);
+  border-radius: var(--ui-radius);
+  padding: 7px 8px;
+  color: var(--ui-muted);
+  font-size: var(--ui-caption);
+}
+.err-prog { background: var(--ui-warning-soft); color: var(--ui-warning); }
+.err-prog.done { background: var(--ui-success-soft); color: var(--ui-success); }
+.err-prog.idle { background: var(--ui-subtle); color: var(--ui-muted); }
+.list { max-height: 280px; overflow: auto; }
+.list:empty { display: none; }
+.item, .note { border-block-start: 1px solid var(--ui-border); padding-block: 8px; }
+.item { display: grid; gap: 4px; }
+.note { display: flex; align-items: center; gap: 7px; }
+.cover { width: 44px; aspect-ratio: 4 / 5; object-fit: cover; border-radius: var(--ui-radius); background: var(--ui-subtle); }
+.title { font-size: var(--ui-text); overflow-wrap: anywhere; }
+.actions { display: flex; gap: 6px; flex-wrap: wrap; margin-block-start: 4px; }
+.badge, .err-badge, .tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--ui-radius);
+  font-size: var(--ui-caption);
+  font-weight: 650;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.badge.ok, .err-badge.ready { background: var(--ui-success-soft); color: var(--ui-success); }
+.badge.warn, .err-badge.wait { background: var(--ui-warning-soft); color: var(--ui-warning); }
+.err-badge.pending { background: var(--ui-info-soft); color: var(--ui-info); }
+#status {
+  max-height: 5.6em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 6px 9px;
+  margin: 4px 8px 8px;
+  background: var(--ui-subtle);
+  color: var(--ui-muted);
+  border-radius: var(--ui-radius);
+  font-size: var(--ui-caption);
+}
+#status.error { background: var(--ui-danger-soft); color: var(--ui-danger); }
+label.field, details label { display: grid; gap: 4px; color: var(--ui-muted); font-size: var(--ui-caption); }
+details > :not(summary) { margin-block-start: 9px; }
+label.inline { display: flex; align-items: start; gap: 6px; }
+summary { cursor: pointer; color: var(--ui-accent); font-weight: 650; }
+progress { width: calc(100% - 16px); margin: 0 8px 6px; height: 5px; accent-color: var(--ui-accent); }
+a { color: var(--ui-accent); text-underline-offset: 2px; }
+
+@container (max-width: 360px) {
+  .row > label.grow { flex-basis: min(120px, 100%); }
+  .header-main { padding-inline: 10px; }
+}
+
+.panel, button.launch { font-family: var(--ui-font); direction: ltr; }
+.panel :is(h2, h3) { overflow-wrap: anywhere; }
+@media (max-height: 480px) {
+  .panel header { position: relative; }
+}
+/* END GENERATED WORKBENCH STYLES */
 </style>
-<button class="launch">↓ NAS 工作台</button>
-<section class="panel hidden" aria-label="NAS 下载工作台">
-<header><div><div class="brand">REDNOTE / NAS</div><h2>把喜欢的，收进 NAS</h2><small>浏览器选作品 · Docker 继续下载 · 每日后台增量直推</small></div><button class="quiet" id="close" aria-label="关闭">✕</button></header>
+<button class="launch" aria-expanded="false" aria-controls="workbench-panel">小红书 · NAS 工作台</button>
+<section class="panel hidden" id="workbench-panel" aria-labelledby="workbench-title">
+<header>
+  <div class="row spread header-main">
+    <div><div class="brand">NAS Download</div><h2 id="workbench-title">小红书浏览器工作台</h2></div>
+    <button class="quiet" id="close" aria-label="关闭工作台">关闭</button>
+  </div>
+  <nav class="section-links" aria-label="工作台分区"><button class="quiet" data-section="single-work">单篇</button><button class="quiet" data-section="collect">批量</button><button class="quiet" data-section="failures">失败恢复</button><button class="quiet" data-section="daily">后台</button><button class="quiet" data-section="configuration">设置</button></nav>
+  <div id="status" role="status" aria-live="polite">准备就绪。可读取已加载的作品。</div><progress class="hidden" id="progress" aria-label="采集进度"></progress>
+</header>
 <div class="body">
-<div class="box"><h3>单个作品</h3><p class="muted">发送正在浏览的作品，或粘贴完整作品链接。独立保存到 single 目录。</p><div class="row"><input id="single" class="grow" placeholder="作品链接（保留 xsec_token）" aria-label="单个作品链接"><button id="send-single" class="primary">发送</button></div><button id="current" class="quiet">↗ 使用当前作品</button></div>
-<div class="box">
+<section class="box" id="single-work" tabindex="-1"><h3>单个作品</h3><p class="muted">发送正在浏览的作品，或粘贴完整作品链接。独立保存到 single 目录。</p><div class="row"><input id="single" class="grow" placeholder="作品链接（保留 xsec_token）" aria-label="单个作品链接"><button id="send-single" class="primary">发送</button></div><button id="current" class="quiet">↗ 使用当前作品</button></section>
+<section class="box" id="collect" tabindex="-1">
   <div class="row spread"><h3>批量收录</h3><small id="account"></small></div>
   <div class="tabs">${Object.entries(modes).map(([value, label]) => `<button data-mode="${value}">${label}</button>`).join('')}</div>
   <div class="row"><button id="scan" class="grow">读取已加载</button><button id="load" class="grow">自动加载</button><button id="stop" class="hidden">停止</button></div>
@@ -1800,8 +2017,8 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
   <p class="muted">按作品 ID 与 NAS 实时核对，已归档与正在处理跳过，已捕获失败作品会随增量一并重推。</p>
   <div class="row spread"><small id="count">尚未读取作品</small><button id="send-batch" class="primary">发送待下载作品</button></div>
   <div id="list" class="list"></div>
-</div>
-<div class="box">
+</section>
+<section class="box" id="failures" tabindex="-1">
   <div class="row spread"><h3>NAS 失败补抓与重试</h3><button id="sync-errors" class="quiet">同步 NAS 错误列表</button></div>
   <div id="failed-progress" class="err-prog idle"></div>
   <div class="row" style="margin-bottom:6px">
@@ -1811,8 +2028,8 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
   <label class="inline" style="margin:4px 0"><input id="auto-retry-error" type="checkbox"> 打开失败作品页时自动抓图直推 NAS（方式 A）</label>
   <div id="error-summary" class="muted"></div>
   <div id="error-list" class="list"></div>
-</div>
-<div class="box">
+</section>
+<section class="box" id="daily" tabindex="-1">
   <div class="row spread"><h3>每日后台同步</h3><button id="set-bg-profile" class="quiet">设为我的后台主页</button></div>
   <div id="daily-summary" class="muted" style="margin-bottom:8px"></div>
   <div class="row">
@@ -1820,9 +2037,9 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
     <button id="bg-test-saved" class="grow">后台试跑(收藏)</button>
     <button id="reset-daily" class="quiet">重置今日锁</button>
   </div>
-</div>
-<div id="status" role="status" aria-live="polite">准备就绪。可读取已加载的作品。</div><progress class="hidden" id="progress"></progress>
-<details class="box"><summary>采集与后台计划设置</summary>
+</section>
+
+<details class="box" id="configuration"><summary>采集与后台计划设置</summary>
   <p class="muted">请在脚本管理器的扩展面板配置 NAS 连接与推送令牌。</p>
   <div class="row"><label class="grow">手动滚动上限<input id="max" type="number" min="1" max="1000"></label><label class="grow">后台滚动上限<input id="max-bg" type="number" min="1" max="1000"></label></div>
   <div class="row"><label class="grow">早停连续已归档数（0=全量不早停）<input id="stop-consecutive" type="number" min="0" max="500"></label></div>
@@ -1876,7 +2093,7 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
                 : `↓ NAS · 失败 ${prog.capturedTotal}/${prog.total}`;
             pill.classList.toggle('pill-done', prog.allTotalCaptured);
         } else {
-            pill.textContent = '↓ NAS 工作台';
+            pill.textContent = '小红书 · NAS 工作台';
             pill.classList.remove('pill-done');
         }
         return prog;
@@ -1886,7 +2103,11 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
         syncOwnProfileUrl();
         const acc = activeAccount();
         $('#account').textContent = acc ? `账号 …${acc.slice(-6)}` : '未在账号主页';
-        shadow.querySelectorAll('[data-mode]').forEach(button => button.classList.toggle('active', button.dataset.mode === mode));
+        shadow.querySelectorAll('[data-mode]').forEach(button => {
+            const active = button.dataset.mode === mode;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+        });
         const errRows = Array.isArray(errorCache) ? errorCache : [];
         const errMap = buildErrorMap(errRows);
         const checked = Object.keys(states).length;
@@ -1902,6 +2123,8 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
             row.className = 'note';
             if (/^https?:\/\//.test(item.cover)) {
                 const image = document.createElement('img');
+                image.loading = 'lazy';
+                image.decoding = 'async';
                 image.className = 'cover';
                 image.src = item.cover;
                 image.loading = 'lazy';
@@ -1972,7 +2195,7 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
                 : `↓ NAS · 失败 ${prog.capturedTotal}/${prog.total}`;
             pill.classList.toggle('pill-done', prog.allTotalCaptured);
         } else {
-            pill.textContent = '↓ NAS 工作台';
+            pill.textContent = '小红书 · NAS 工作台';
             pill.classList.remove('pill-done');
         }
 
@@ -2073,7 +2296,7 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
         }
 
         shadow.querySelectorAll('button').forEach(button => {
-            if (!button.matches('.launch,#close,#stop')) button.disabled = busy;
+            if (!button.matches('.launch,#close,#stop,[data-section]')) button.disabled = busy;
         });
         if (!busy && prog.capturedTotal === 0) pushErrBtn.disabled = true;
         $('#stop').classList.toggle('hidden', !busy);
@@ -2316,15 +2539,36 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
     };
     syncFormFields();
 
+    const setPanelOpen = (open) => {
+      $('.panel').classList.toggle('hidden', !open);
+      $('.launch').setAttribute('aria-expanded', String(open));
+      (open ? $('#close') : $('.launch')).focus();
+    };
+    $('.panel').addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        event.preventDefault();
+        event.stopPropagation();
+        setPanelOpen(false);
+      }
+    });
+    shadow.querySelectorAll('[data-section]').forEach(button => {
+      button.onclick = () => {
+        const target = $('#' + button.dataset.section);
+        if (target.matches('details')) target.open = true;
+        (target.querySelector('summary') || target).focus({ preventScroll: true });
+        $('.panel').scrollTop += target.getBoundingClientRect().top -
+          $('.panel header').getBoundingClientRect().bottom - 8;
+      };
+    });
     $('.launch').onclick = () => {
         captureVisiblePassive();
-        $('.panel').classList.toggle('hidden');
+        setPanelOpen($('.panel').classList.contains('hidden'));
         render();
         if (!$('.panel').classList.contains('hidden')) {
             refreshErrorsSilently(false).then(() => render()).catch(() => {});
         }
     };
-    $('#close').onclick = () => $('.panel').classList.add('hidden');
+    $('#close').onclick = () => setPanelOpen(false);
     shadow.querySelectorAll('[data-mode]').forEach(button => {
         button.onclick = () => { mode = button.dataset.mode; items = []; states = {}; context = ''; render(); };
     });
@@ -2574,7 +2818,7 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
     GM_registerMenuCommand('打开小红书 NAS 下载工作台', () => {
         ensureMounted();
         captureVisiblePassive();
-        $('.panel').classList.remove('hidden');
+        setPanelOpen(true);
         render();
         refreshErrorsSilently(false).then(() => render()).catch(() => {});
     });

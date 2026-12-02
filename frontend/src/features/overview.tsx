@@ -1,8 +1,8 @@
-import { Download, Layers3, SlidersHorizontal, ArrowUpRight, ArrowRight, RefreshCw, Check, TriangleAlert, Radio } from "lucide-react";
+import { Download, Layers3, SlidersHorizontal, ArrowUpRight, ArrowRight, RefreshCw, Check, TriangleAlert, Activity } from "lucide-react";
 import { names, kinds, stamp } from "../format";
 import { type Act, type Open } from "../api";
 import { useData } from "../hooks/useData";
-import { Badge, Mark, Empty, Panel } from "../ui/primitives";
+import { Badge, Mark, Empty, Panel, DataStatus } from "../ui/primitives";
 import { PushPlatformCard } from "./push";
 import { taskOutcome } from "../taskOutcome";
 
@@ -10,15 +10,17 @@ export function Home({
   act,
   go,
   open,
+  overview,
 }: {
   act: Act;
   go: (s: string) => void;
   open: Open;
+  overview: ReturnType<typeof useData>;
 }) {
-  const { value: data, error } = useData("/api/overview"),
-    workspace = useData("/api/workspace");
+  const { value: data, error } = overview;
+  const workspace = useData("/api/workspace");
   if (!data)
-    return <div className="loading">{error || "正在读取 NAS 状态…"}</div>;
+    return <DataStatus loading="正在读取 NAS 状态…" error={error} />;
   const task = data.counts.tasks,
     assets = data.counts.assets;
   const pending = (task.queued || 0) + (task.running || 0),
@@ -33,28 +35,24 @@ export function Home({
       {error && <div className="notice warning">{error}</div>}
       <div className="overview-intro compact">
         <div>
-          <span className="eyebrow">控制台总览 · {data.version || "v4"}</span>
-          <h1>浏览器直推与自动化归档</h1>
+          <h1>运行总览</h1>
+          <p>采集任务与媒体处理状态</p>
         </div>
         <div className="overview-actions">
-          <button onClick={() => go("push")}>
-            <Radio size={15} />
-            推送监控与授权
-          </button>
-          <div className="system-pill">
-            <Layers3 size={17} />
+          <div className={`system-pill ${workspace.value?.available ? "available" : ""}`}>
+            <Activity size={17} />
             <span>
               {workspace.value
                 ? workspace.value.available
                   ? "工作区就绪"
                   : "原件直存"
-                : "检查工作区…"}
+                : workspace.error ? "无法读取工作区状态" : "检查工作区…"}
               <small>
                 {workspace.value
                   ? workspace.value.available
                     ? "自动转码 / 压缩入库"
                     : "工作区不可用 · 直接入库"
-                  : "读取处理服务状态"}
+                  : workspace.error || "读取处理服务状态"}
               </small>
             </span>
           </div>
@@ -62,26 +60,63 @@ export function Home({
       </div>
       <div className="metrics">
         {[
-          [Download, "下载队列", pending, "待运行与正在运行", () => go("downloads")],
+          [Download, "下载任务", pending, `${task.running || 0} 运行中 · ${task.queued || 0} 排队中`, () => go("downloads")],
           [Layers3, "工作区", working, "等待转换与正在入库", () => go("workspace")],
           [Check, "已入库", assets.complete || 0, "工作区处理完成", () => go("records")],
-          [TriangleAlert, "需要处理", activeErrors, "待处理的下载错误", () => go("errors")],
-        ].map(([Icon, title, n, sub, onClick]: any) => (
-          <button className="metric metric-btn" key={title} onClick={onClick}>
+          [TriangleAlert, "需要处理", activeErrors, "待处理的下载错误", () => go("errors"), activeErrors > 0],
+        ].map(([Icon, title, n, sub, onClick, attention]: any) => (
+          <button className={`metric metric-btn${attention ? " attention" : ""}`} key={title} onClick={onClick}>
             <span className="metric-label">
               <Icon size={16} />
               {title}
             </span>
             <strong>{n}</strong>
             <small>{sub}</small>
+            <ArrowRight size={16} className="metric-arrow" aria-hidden="true" />
           </button>
         ))}
       </div>
+      <div className="overview-activity">
+        <Panel
+          title="最近任务"
+          extra={
+            <button className="link-button" onClick={() => go("downloads")}>
+              查看全部 <ArrowRight size={14} />
+            </button>
+          }
+        >
+          {data.recent.length ? (
+            data.recent.map((r: any) => (
+              <button
+                className="activity-row"
+                key={r.id}
+                onClick={() => open("task", r)}
+              >
+                <Mark platform={r.platform} />
+                <span className="activity-main">
+                  <strong>
+                    {names[r.platform]} · {kinds[r.kind]}
+                  </strong>
+                  <small>{r.error || stamp(r.created)}</small>
+                  {taskOutcome(r).summary && (
+                    <small>{taskOutcome(r).summary}</small>
+                  )}
+                </span>
+                <Badge state={taskOutcome(r).state} />
+              </button>
+            ))
+          ) : (
+            <Empty
+              title="准备接收新内容"
+              text="添加链接或启动平台同步，即可查看完整进度。"
+            />
+          )}
+        </Panel>
       <Panel
-        title="Chrome → NAS 实时推送状态"
+        title="浏览器采集"
         extra={
           <button className="link-button" onClick={() => go("push")}>
-            查看完整流水与 Token <ArrowRight size={14} />
+            查看推送流水 <ArrowRight size={14} />
           </button>
         }
       >
@@ -91,17 +126,20 @@ export function Home({
             summary={bp.x}
             open={open}
             onDetail={() => go("push:x")}
+            compact
           />
           <PushPlatformCard
             platform="xhs"
             summary={bp.xhs}
             open={open}
             onDetail={() => go("push:xhs")}
+            compact
           />
         </div>
       </Panel>
+      </div>
       <Panel
-        title="平台执行与调度状态"
+        title="平台运行与调度"
         extra={
           <button className="link-button" onClick={() => go("settings")}>
             管理平台 <ArrowRight size={14} />
@@ -112,7 +150,9 @@ export function Home({
           {data.platforms.map((p: any) => {
             const online = data.workers.some(
               (w: any) =>
-                w.roles.includes(p.key) && Date.now() / 1000 - w.updated < 60,
+                w.roles.includes(p.key) &&
+                Date.now() / 1000 - w.updated < 60 &&
+                (p.key !== "telegram" || w.details?.running),
             );
             const isDirectPush = p.key === "x" || p.key === "xhs";
             return (
@@ -123,12 +163,7 @@ export function Home({
                     <h3>{p.name}</h3>
                     <span className={`connection ${online ? "online" : ""}`}>
                       {p.key === "telegram"
-                        ? data.workers.some(
-                            (w: any) =>
-                              w.roles.includes("telegram") &&
-                              w.details.running &&
-                              Date.now() / 1000 - w.updated < 60,
-                          )
+                        ? online
                           ? "机器人已连接"
                           : "机器人未连接"
                         : online
@@ -200,44 +235,22 @@ export function Home({
           })}
         </div>
       </Panel>
-      <div className="split-grid">
+    </>
+  );
+}
+
+export function Updates({ act, overview }: { act: Act; overview: ReturnType<typeof useData> }) {
+  const { value: data, error } = overview;
+  return (
+    <>
+      <div className="page-title">
+        <div><h1>依赖版本</h1><p>核对下载与处理依赖的已安装版本及可评估更新。</p></div>
+        {data?.version && <span className="chip">控制台 {data.version}</span>}
+      </div>
+      {data && error && <div className="notice warning" role="alert">{error}</div>}
+      {!data ? <DataStatus loading="正在读取依赖版本…" error={error} /> : (
         <Panel
-          title="最近任务"
-          extra={
-            <button className="link-button" onClick={() => go("downloads")}>
-              查看全部 <ArrowRight size={14} />
-            </button>
-          }
-        >
-          {data.recent.length ? (
-            data.recent.map((r: any) => (
-              <button
-                className="activity-row"
-                key={r.id}
-                onClick={() => open("task", r)}
-              >
-                <Mark platform={r.platform} />
-                <span className="activity-main">
-                  <strong>
-                    {names[r.platform]} · {kinds[r.kind]}
-                  </strong>
-                  <small>{r.error || stamp(r.created)}</small>
-                  {taskOutcome(r).summary && (
-                    <small>{taskOutcome(r).summary}</small>
-                  )}
-                </span>
-                <Badge state={taskOutcome(r).state} />
-              </button>
-            ))
-          ) : (
-            <Empty
-              title="准备接收新内容"
-              text="添加链接或启动平台同步，即可查看完整进度。"
-            />
-          )}
-        </Panel>
-        <Panel
-          title="上游版本"
+          title="上游依赖"
           extra={
             <button
               className="icon-button"
@@ -282,7 +295,7 @@ export function Home({
             最近检查 {stamp(data.updates.checked_at)}
           </div>
         </Panel>
-      </div>
+      )}
     </>
   );
 }
