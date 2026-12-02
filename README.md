@@ -1,8 +1,8 @@
 # NAS Download v4
 
-面向自托管 NAS 的五平台自动化下载与媒体归档中心，统一管理 **Telegram**、**小红书**、**X**、**Pixiv** 与 **抖音** 的增量采集、浏览器直推、去重对账、工作区转码与媒体预览。
+为自托管 NAS 集中管理 Telegram、小红书、X、Pixiv 和抖音下载。控制台用于配置平台和调度、提交链接、查看任务与归档记录，以及重试失败项；X 和小红书也可从已登录的浏览器提交下载。
 
-v4 采用五容器解耦架构，将控制台与调度状态集中在核心服务，并与固定上游版本的平台下载引擎及独立媒体转码工作区隔离：
+## 部署
 
 | 服务 | 镜像文件 | 主要职责 |
 |---|---|---|
@@ -16,7 +16,7 @@ v4 采用五容器解耦架构，将控制台与调度状态集中在核心服�
 
 ## 控制台功能总览
 
-Web 界面划分为八个功能页，支持可选控制台密码登录：
+Web 界面划分为八个功能页，默认要求控制台密码登录：
 
 - **总览**：查看各执行服务心跳、最近成功同步时间、任务数量、最近任务摘要，以及固定上游依赖的更新检测状态。
 - **浏览器推送**：查看并轮换浏览器推送授权 `X-NAS-Submit-Token`，统计 X / 小红书浏览器端推送记录与 X 基线库存量。
@@ -28,7 +28,7 @@ Web 界面划分为八个功能页，支持可选控制台密码登录：
   - 支持 **瀑布流 / 列表双视图切换**（默认瀑布流，偏好持久化在浏览器 `localStorage`）。
   - 图片自动请求服务端缓存接口 `GET /api/records/{platform}/{identifier}/thumb`（由 `Pillow` 生成 WEBP 缩略图并按文件 mtime/体积缓存于 `/state/core/thumbs`），视频使用 `<video preload="metadata">` 预览，多文件条目显示 `P` 角标。
 - **错误列表**：统一汇总五个平台尚未解决的下载失败项，支持按平台、链接或原因过滤及隐藏条目（隐藏仅移除列表显示，保留已下载文件与原始数据库记录）。
-- **平台与设置**：配置五平台凭证/保存目录、工作区开关、同步间隔（小时）、单次最大运行时长（分钟）、可选控制台登录密码以及 **Bark 静默告警**。
+- **平台与设置**：配置五平台凭证/保存目录、工作区开关、同步间隔（小时）、单次最大运行时长（分钟）、控制台登录密码以及 **Bark 静默告警**。
   - Bark 推送地址 `https://api.day.app/密钥/` 单独保存在核心状态目录的私有 `bark.json`（接口不回显、不入库）。每 5 分钟检查一次异常，故障持续超过 10 分钟才以 `passive` 级别发出摘要；滚动 24 小时最多 1 条、同类问题间隔至少 72 小时，内容仅包含平台/数量与服务或磁盘健康状态，不泄露标题、链接、路径或凭证。
 - **日志**：实时查看系统运行日志（默认展示最近配置行数，支持完整日志分页与导出）。
 
@@ -58,30 +58,46 @@ Web 界面划分为八个功能页，支持可选控制台密码登录：
 
 ## 油猴脚本一览
 
-全部脚本位于 [tools/userscripts/](tools/userscripts)，需配合 Tampermonkey（建议支持 `@crontab` 与 `GM_openInTab` 的桌面版浏览器）使用：
+全部脚本位于 [tools/userscripts/](tools/userscripts)。推荐使用桌面版脚本猫（ScriptCat），它支持扩展内的配置表单、`@crontab` 和前后台共享存储。Tampermonkey 可用于前台工作台。
 
 | 脚本文件 | 当前版本 | 用途与主要能力 |
 |---|---|---|
-| [x-nas-queue.user.js](tools/userscripts/x-nas-queue.user.js) | `1.3.1` | X 浏览器直推工作台：GraphQL 直链拦截、Quote 方案 A 归档、实时 `tweet_id` 对账与早停、基线导入、NAS 失败列表同步与详情自动重推 |
-| [x-nas-bg.user.js](tools/userscripts/x-nas-bg.user.js) | `1.1.0` | X 每日一次后台自动采集调度脚本（`@crontab * * once * *`）：自动打开点赞页增量推流、轮询 NAS 入队与错误回执 |
-| [xhs-docker-queue.user.js](tools/userscripts/xhs-docker-queue.user.js) | `3.7.1` | 小红书 NAS 下载工作台：点赞/收藏增量对账、滚动实时追捕失败项（`12/18`→`18/18`）并与增量/后台共用早停与重推、单条 `single` 发送、详情抓图直推（方式 A）与 NAS 失败列表联动 |
-| [xhs-nas-bg.user.js](tools/userscripts/xhs-nas-bg.user.js) | `1.1.0` | 小红书每日一次后台自动采集调度脚本（`@crontab * * once * *`）：按配置分类依次巡检点赞与收藏并上报结果 |
+| [x-nas-queue.user.js](tools/userscripts/x-nas-queue.user.js) | `1.3.2` | X 浏览器直推工作台：GraphQL 直链拦截、Quote 方案 A 归档、实时 `tweet_id` 对账与早停、基线导入、NAS 失败列表同步与详情自动重推 |
+| [x-nas-bg.user.js](tools/userscripts/x-nas-bg.user.js) | `1.1.1` | X 每日一次后台自动采集调度脚本（`@crontab * * once * *`）：自动打开点赞页增量推流、轮询 NAS 入队与错误回执 |
+| [xhs-docker-queue.user.js](tools/userscripts/xhs-docker-queue.user.js) | `3.7.2` | 小红书 NAS 下载工作台：点赞/收藏增量对账、滚动实时追捕失败项（`12/18`→`18/18`）并与增量/后台共用早停与重推、单条 `single` 发送、详情抓图直推（方式 A）与 NAS 失败列表联动 |
+| [xhs-nas-bg.user.js](tools/userscripts/xhs-nas-bg.user.js) | `1.1.1` | 小红书每日一次后台自动采集调度脚本（`@crontab * * once * *`）：按配置分类依次巡检点赞与收藏并上报结果 |
 
 详细使用说明另见 [小红书浏览器工作台文档](docs/XHS_BROWSER_WORKBENCH.md)。
 
 ### 安装与授权步骤
-1. 在桌面版浏览器的 Tampermonkey 中，从本仓库 `main` 分支的 [tools/userscripts/](tools/userscripts) 导入对应平台的 `queue`（工作台）与 `bg`（每日后台定时）脚本。
-2. 登录 NAS 控制台进入 **「浏览器推送」** 页面复制授权密钥 `X-NAS-Submit-Token`。
-3. 打开 X 或小红书页面点击右下/左下悬浮按钮打开工作台设置，填入 NAS 主机地址、端口（默认 `14001`）与 `X-NAS-Submit-Token`，保存后测试连通性即可。
+
+1. 从 [tools/userscripts/](tools/userscripts) 导入或原地更新对应平台的 `queue` 工作台。如需每日后台定时，在脚本猫中一同安装或更新相应的 `bg` 脚本。升级后重载已打开的平台页面，已有连接与令牌可直接使用。
+2. 首次配置或更换凭据时，从 NAS 控制台 **「浏览器推送」** 复制 `X-NAS-Submit-Token`，在脚本管理器扩展自己的面板内填写。
+   - **脚本猫**：打开工作台脚本的「配置」，开启「使用此处的 NAS 连接」，填写 NAS 主机、端口和推送令牌，再保存。直连默认部署使用端口 `14001`，HTTPS 默认端口可留空。接收路径默认分别为 `/api/x/direct` 和 `/api/xhs/links`。 [脚本猫配置说明](https://docs.scriptcat.org/docs/dev/config/)
+   - **Tampermonkey**：从扩展图标打开「管理面板」，在全局「设置 → 通用」将配置模式设为「高级」。首次安装先在平台工作台保存一次采集设置，让扩展建立该脚本的存储，再刷新管理面板。点击工作台脚本名称并进入「存储」。在现有 JSON 对象的顶层合并以下键，保留已有条目，点击「保存」。键名中的点是键名的一部分，`nas.enabled` 使用布尔值。小红书将示例的 `nas.path` 改为 `/api/xhs/links`。 [Tampermonkey 存储说明](https://www.tampermonkey.net/faq.php?q=Q400)
+
+     ```json
+     {
+       "nas.enabled": true,
+       "nas.host": "https://nas.example.com",
+       "nas.port": "",
+       "nas.path": "/api/x/direct",
+       "nas.token": "在扩展存储中替换为推送令牌"
+     }
+     ```
+
+3. 重载平台页面，在工作台中测试推送连通性。若扩展首次询问跨域访问权限，核对目标并仅允许自己的 NAS 主机。采集和调度选项仍在工作台里保存。扩展连接开关关闭时，脚本会沿用原有连接和令牌。
 
 ---
 
 ## 部署、构建与升级
 
 ### 目录与环境准备
-1. 编排文件为 [compose.v4.yml](compose.v4.yml)，仅向外发布控制台端口 `14001`。运行配置、凭证、Cookie、session、SQLite 状态库与媒体目录全部留在宿主 NAS 私有路径，不提交至仓库。
-2. 参考 [.env.v4.example](.env.v4.example) 创建私有 `.env`，设置 `INTERNAL_API_TOKEN`、`NAS_DOWNLOAD_ROOT`、`NAS_WORKSPACE_HOST`、`NAS_DOWNLOAD_PORT`、`NAS_DOWNLOAD_VERSION` 与 `NAS_SCHEDULER` 等变量。
-3. 全新切换 v4 时以 root 执行一次 [scripts/prepare-v4.sh](scripts/prepare-v4.sh) 初始化 `v4/core`、`v4/execution` 与工作区目录。
+1. 编排文件为 [compose.v4.yml](compose.v4.yml)，使用 Linux amd64 发布镜像，仅向外发布控制台端口 `14001`。媒体服务默认映射 `/dev/dri/renderD128` 用于 Intel QSV 转码，部署前请确认设备及权限。运行配置、凭证、Cookie、session、SQLite 状态库与媒体目录全部留在宿主 NAS 私有路径，不提交至仓库。
+2. 参考 [.env.v4.example](.env.v4.example) 创建私有 `.env`（可先运行 `cp .env.v4.example .env`），设置 `INTERNAL_API_TOKEN`、`NAS_DOWNLOAD_ROOT`、`NAS_WORKSPACE_HOST`、`NAS_DOWNLOAD_PORT`、`NAS_DOWNLOAD_VERSION` 与 `NAS_SCHEDULER` 等变量。验证期间可用 `NAS_SCHEDULER=false` 暂停核心定时调度。
+3. 全新切换 v4 时以 root 执行一次 [scripts/prepare-v4.sh](scripts/prepare-v4.sh) 初始化 `v4/core`、`v4/execution` 与工作区目录；脚本要求已有 `platforms/`、`telegram/` 数据目录。旧版迁移前应准备状态目录并备份配置、会话和平台数据库，详见[迁移与回退](docs/V4_MIGRATION.md)。
+
+控制台默认要求密码登录，升级时继续使用已保存的密码。首次部署或此前未设置密码时，在私有 `.env` 中填入长度为 12–1024 个字符的 `NAS_CONSOLE_INITIAL_PASSWORD`。控制台首次启动保存密码摘要后，可移除此变量并重新创建控制台容器。只在可信内网或已有反向代理鉴权的部署中，可显式设置 `NAS_CONSOLE_AUTH_REQUIRED=false`，继续由控制台设置决定是否启用密码登录。
 
 ### 启动与源码重建
 - **拉取已发布 GHCR 镜像运行**：
@@ -116,7 +132,7 @@ Web 界面划分为八个功能页，支持可选控制台密码登录：
 
 ## 本地验证与测试
 
-在提交或打包前可执行以下验证命令：
+CI 使用 Python 3.12 和 Node.js 22。在虚拟环境中安装本地测试依赖后，可执行以下验证命令：
 
 ```sh
 # 1. Python 语法与单元测试
@@ -134,6 +150,14 @@ node -c tools/userscripts/xhs-docker-queue.user.js
 node -c tools/userscripts/xhs-nas-bg.user.js
 node --test tests/test_xhs_userscript.cjs tests/test_x_userscript.cjs
 node --experimental-strip-types --test tests/test_task_outcome.mjs
+
+# 4. 前端构建校验
+cd frontend && npm ci && npm run build
+
+# 5. 可选：安装 Node playwright 与 chromium 后运行浏览器冒烟测试
+node tests/xhs_browser_smoke.cjs
+node tests/userscript_connection_smoke.cjs
+```
 
 # 4. 前端构建校验
 cd frontend && npm ci && npm run build

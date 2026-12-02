@@ -1,4 +1,4 @@
-import { Component, useEffect, useState, type ReactNode } from "react";
+import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   House,
@@ -307,6 +307,47 @@ type ConfirmSpec = {
   onSecondary?: () => void | Promise<void>;
   cancelLabel?: string;
 };
+function Modal({
+  label,
+  className,
+  onDismiss,
+  dismissOnBackdrop = false,
+  children,
+}: {
+  label: string;
+  className: string;
+  onDismiss: () => void;
+  dismissOnBackdrop?: boolean;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
+    return () => dialog.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={ref}
+      className={`modal-panel ${className}`}
+      aria-label={label}
+      onCancel={(event) => {
+        event.preventDefault();
+        onDismiss();
+      }}
+      onClick={dismissOnBackdrop ? (event) => {
+        if (event.target !== event.currentTarget) return;
+        const { left, top, right, bottom } = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < left || event.clientX > right ||
+            event.clientY < top || event.clientY > bottom) onDismiss();
+      } : undefined}
+    >
+      {children}
+    </dialog>
+  );
+}
 function ConfirmDialog({
   spec,
   onClose,
@@ -316,50 +357,48 @@ function ConfirmDialog({
 }) {
   if (!spec) return null;
   return (
-    <div className="modal-backdrop">
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={spec.title}>
-        <div className="drawer-heading">
-          <h2>{spec.title}</h2>
+    <Modal className="dialog" label={spec.title} onDismiss={onClose}>
+      <div className="drawer-heading">
+        <h2>{spec.title}</h2>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="关闭确认弹窗"
+          onClick={onClose}
+        >
+          <Close size={20} />
+        </button>
+      </div>
+      <div className="notice warning">{spec.description}</div>
+      <div className="button-group" style={{ justifyContent: "flex-end", flexWrap: "wrap" }}>
+        <button type="button" onClick={onClose}>
+          {spec.cancelLabel || "取消"}
+        </button>
+        {spec.secondaryLabel && spec.onSecondary && (
           <button
             type="button"
-            className="icon-button"
-            aria-label="关闭确认弹窗"
-            onClick={onClose}
-          >
-            <Close size={20} />
-          </button>
-        </div>
-        <div className="notice warning">{spec.description}</div>
-        <div className="button-group" style={{ justifyContent: "flex-end", flexWrap: "wrap" }}>
-          <button type="button" onClick={onClose}>
-            {spec.cancelLabel || "取消"}
-          </button>
-          {spec.secondaryLabel && spec.onSecondary && (
-            <button
-              type="button"
-              onClick={async () => {
-                const fn = spec.onSecondary!;
-                onClose();
-                await fn();
-              }}
-            >
-              {spec.secondaryLabel}
-            </button>
-          )}
-          <button
-            type="button"
-            className="primary"
             onClick={async () => {
-              const fn = spec.onPrimary;
+              const fn = spec.onSecondary!;
               onClose();
               await fn();
             }}
           >
-            {spec.primaryLabel}
+            {spec.secondaryLabel}
           </button>
-        </div>
+        )}
+        <button
+          type="button"
+          className="primary"
+          onClick={async () => {
+            const fn = spec.onPrimary;
+            onClose();
+            await fn();
+          }}
+        >
+          {spec.primaryLabel}
+        </button>
       </div>
-    </div>
+    </Modal>
   );
 }
 function PushPlatformCard({
@@ -2285,12 +2324,16 @@ function Settings({
           {preferences && tab === "general" ? (
             <>
               <Panel title="登录与访问">
-                <Switch
-                  label="启用密码登录"
-                  hint="默认关闭。设置密码后可开启单用户登录。"
-                  checked={preferences.auth_enabled}
-                  onChange={(v) => prefChange("auth_enabled", v)}
-                />
+                {preferences.auth_required ? (
+                  <p>部署配置要求密码登录。</p>
+                ) : (
+                  <Switch
+                    label="启用密码登录"
+                    hint="设置密码后可开启单用户登录。"
+                    checked={preferences.auth_enabled}
+                    onChange={(v) => prefChange("auth_enabled", v)}
+                  />
+                )}
                 <Field
                   spec={{
                     key: "password",
@@ -2769,14 +2812,6 @@ function Drawer({
       ? `/api/detail/${selection.kind === "asset" ? "assets" : "tasks"}/${selection.row.id}`
       : null,
   );
-  useEffect(() => {
-    if (!selection) return;
-    const listener = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
-    document.addEventListener("keydown", listener);
-    return () => document.removeEventListener("keydown", listener);
-  }, [selection, close]);
   if (!selection) return null;
   const { kind } = selection;
   const row = live.value || selection.row;
@@ -2804,153 +2839,141 @@ function Drawer({
   const video = /\.(mp4|mkv|mov|webm|m4v)$/i.test(path || ""),
     image = /\.(jpg|jpeg|png|webp|gif)$/i.test(path || "");
   return (
-    <div
-      className="modal-backdrop"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) close();
-      }}
-    >
-      <section
-        className="drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-label="记录详情"
-      >
-        <div className="drawer-heading">
-          <span>{kind === "delete" ? "删除工作区文件" : "详情"}</span>
-          <button className="icon-button" aria-label="关闭详情" onClick={close}>
-            <Close size={20} />
-          </button>
-        </div>
-        <div className="drawer-body">
-          <h2>{title}</h2>
-          {kind === "delete" ? (
-            <>
-              <p>
-                删除此文件及其工作区记录，下载记录会标记为已丢弃。此操作无法恢复。
-              </p>
-              <button
-                className="danger"
-                onClick={async () => {
-                  if (await act(`/api/assets/${row.id}/delete`, {})) close();
-                }}
-              >
-                确认删除
-              </button>
-            </>
-          ) : (
-            <>
-              <Badge state={kind === "task" ? taskOutcome(row).state : row.state || row.status} />
-              {mediaUrl && (
-                <div className="media-preview">
-                  {video ? (
-                    <video controls preload="metadata" src={mediaUrl} />
-                  ) : image ? (
-                    <img src={mediaUrl} alt={title} />
-                  ) : (
-                    <a
-                      className="button"
-                      href={mediaUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      打开文件 <ArrowUpRight size={15} />
-                    </a>
-                  )}
-                </div>
-              )}
-              <dl className="detail-list">
-                {[
-                  ["时间", stamp(row.created || row.created_at || row.updated)],
-                  ["平台", names[row.platform] || "Telegram"],
-                  ["说明", row.reason || row.error || row.metadata?.error],
-                  ["原大小", bytes(row.source_bytes || row.total_bytes)],
-                  ["入库大小", bytes(row.output_bytes || row.size_bytes)],
-                  ["来源", row.source || row.metadata?.url],
-                  ["归档", row.target || row.path],
-                ]
-                  .filter(([, v]) => v && v !== "—")
-                  .map(([k, v]) => (
-                    <div key={k}>
-                      <dt>{k}</dt>
-                      <dd>{v}</dd>
-                    </div>
-                  ))}
-              </dl>
-              {row.result?.url && (
-                <a
-                  className="primary button"
-                  href={row.result.url}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  打开 Pixiv 授权页面 <ArrowUpRight size={15} />
-                </a>
-              )}
-              {!!row.files?.length && (
-                <Panel title="文件列表">
-                  {row.files.map((file: string, index: number) => (
-                    <a
-                      className="file-link"
-                      key={file}
-                      href={`/api/records/${row.platform}/${encodeURIComponent(row.source_id)}/file?index=${index}`}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      <FolderOpen size={15} />
-                      {file.split(/[\\/]/).pop()}
-                      <ArrowUpRight size={13} />
-                    </a>
-                  ))}
-                </Panel>
-              )}
-              {kind === "task" && (
-                <Panel title="运行结果">
-                  <div className="result-grid">
-                    {Object.entries(row.result || {})
-                      .filter(([, v]) => typeof v !== "object")
-                      .map(([k, v]) => (
-                        <div key={k}>
-                          <span>
-                            {(
-                              {
-                                discovered: "发现",
-                                downloaded: "下载",
-                                skipped: "跳过",
-                                failed: "失败",
-                                stop_reason: "停止原因",
-                                known_consecutive: "连续已下载",
-                                known_threshold: "停止阈值",
-                                source: "当前来源",
-                                last_id: "最后作品",
-                                message: "说明",
-                              } as any
-                            )[k] || k}
-                          </span>
-                          <strong>
-                            {k === "stop_reason"
-                              ? stopNames[String(v)] || String(v)
-                              : String(v)}
-                          </strong>
-                        </div>
-                      ))}
+    <Modal className="drawer" label="记录详情" onDismiss={close} dismissOnBackdrop>
+      <div className="drawer-heading">
+        <span>{kind === "delete" ? "删除工作区文件" : "详情"}</span>
+        <button className="icon-button" aria-label="关闭详情" onClick={close}>
+          <Close size={20} />
+        </button>
+      </div>
+      <div className="drawer-body">
+        <h2>{title}</h2>
+        {kind === "delete" ? (
+          <>
+            <p>
+              删除此文件及其工作区记录，下载记录会标记为已丢弃。此操作无法恢复。
+            </p>
+            <button
+              className="danger"
+              onClick={async () => {
+                if (await act(`/api/assets/${row.id}/delete`, {})) close();
+              }}
+            >
+              确认删除
+            </button>
+          </>
+        ) : (
+          <>
+            <Badge state={kind === "task" ? taskOutcome(row).state : row.state || row.status} />
+            {mediaUrl && (
+              <div className="media-preview">
+                {video ? (
+                  <video controls preload="metadata" src={mediaUrl} />
+                ) : image ? (
+                  <img src={mediaUrl} alt={title} />
+                ) : (
+                  <a
+                    className="button"
+                    href={mediaUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    打开文件 <ArrowUpRight size={15} />
+                  </a>
+                )}
+              </div>
+            )}
+            <dl className="detail-list">
+              {[
+                ["时间", stamp(row.created || row.created_at || row.updated)],
+                ["平台", names[row.platform] || "Telegram"],
+                ["说明", row.reason || row.error || row.metadata?.error],
+                ["原大小", bytes(row.source_bytes || row.total_bytes)],
+                ["入库大小", bytes(row.output_bytes || row.size_bytes)],
+                ["来源", row.source || row.metadata?.url],
+                ["归档", row.target || row.path],
+              ]
+                .filter(([, v]) => v && v !== "—")
+                .map(([k, v]) => (
+                  <div key={k}>
+                    <dt>{k}</dt>
+                    <dd>{v}</dd>
                   </div>
-                  {row.result?.sources?.map((source: any, index: number) => (
-                    <p key={index}>
-                      {source.source} · {stopText(source)}
-                    </p>
-                  ))}
-                </Panel>
-              )}
-              <details className="raw-details">
-                <summary>诊断数据</summary>
-                <pre>{JSON.stringify(row, null, 2)}</pre>
-              </details>
-            </>
-          )}
-        </div>
-      </section>
-    </div>
+                ))}
+            </dl>
+            {row.result?.url && (
+              <a
+                className="primary button"
+                href={row.result.url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                打开 Pixiv 授权页面 <ArrowUpRight size={15} />
+              </a>
+            )}
+            {!!row.files?.length && (
+              <Panel title="文件列表">
+                {row.files.map((file: string, index: number) => (
+                  <a
+                    className="file-link"
+                    key={file}
+                    href={`/api/records/${row.platform}/${encodeURIComponent(row.source_id)}/file?index=${index}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <FolderOpen size={15} />
+                    {file.split(/[\\/]/).pop()}
+                    <ArrowUpRight size={13} />
+                  </a>
+                ))}
+              </Panel>
+            )}
+            {kind === "task" && (
+              <Panel title="运行结果">
+                <div className="result-grid">
+                  {Object.entries(row.result || {})
+                    .filter(([, v]) => typeof v !== "object")
+                    .map(([k, v]) => (
+                      <div key={k}>
+                        <span>
+                          {(
+                            {
+                              discovered: "发现",
+                              downloaded: "下载",
+                              skipped: "跳过",
+                              failed: "失败",
+                              stop_reason: "停止原因",
+                              known_consecutive: "连续已下载",
+                              known_threshold: "停止阈值",
+                              source: "当前来源",
+                              last_id: "最后作品",
+                              message: "说明",
+                            } as any
+                          )[k] || k}
+                        </span>
+                        <strong>
+                          {k === "stop_reason"
+                            ? stopNames[String(v)] || String(v)
+                            : String(v)}
+                        </strong>
+                      </div>
+                    ))}
+                </div>
+                {row.result?.sources?.map((source: any, index: number) => (
+                  <p key={index}>
+                    {source.source} · {stopText(source)}
+                  </p>
+                ))}
+              </Panel>
+            )}
+            <details className="raw-details">
+              <summary>诊断数据</summary>
+              <pre>{JSON.stringify(row, null, 2)}</pre>
+            </details>
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }
 function AddLinks({ close, act }: { close: () => void; act: Act }) {
@@ -2959,9 +2982,9 @@ function AddLinks({ close, act }: { close: () => void; act: Act }) {
     [confirmXCookie, setConfirmXCookie] = useState(false),
     [pending, setPending] = useState(false);
   return (
-    <div className="modal-backdrop">
+    <Modal className="dialog" label="添加链接下载" onDismiss={close}>
       <form
-        className="dialog"
+        className="dialog-form"
         onSubmit={async (e) => {
           e.preventDefault();
           if (platform === "x" && !confirmXCookie) return;
@@ -3036,7 +3059,7 @@ function AddLinks({ close, act }: { close: () => void; act: Act }) {
         <label className="field">
           <span>作品或消息链接</span>
           <textarea
-            autoFocus
+            data-initial-focus
             rows={6}
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -3059,7 +3082,7 @@ function AddLinks({ close, act }: { close: () => void; act: Act }) {
           {pending ? "正在提交…" : "加入下载队列"}
         </button>
       </form>
-    </div>
+    </Modal>
   );
 }
 class ErrorBoundary extends Component<
@@ -3180,6 +3203,16 @@ function App() {
         <p>{notice?.text || "正在连接控制台…"}</p>
       </div>
     );
+  if (auth.bootstrap_required)
+    return (
+      <div className="login-screen">
+        <div className="dialog">
+          <Logo />
+          <h1>初始化 NAS自动下载</h1>
+          <p>请在部署环境中设置 NAS_CONSOLE_INITIAL_PASSWORD 并重新创建控制台容器，然后刷新此页面。</p>
+        </div>
+      </div>
+    );
   if (!auth.authenticated)
     return (
       <div className="login-screen">
@@ -3198,7 +3231,7 @@ function App() {
         >
           <Logo />
           <h1>登录 NAS自动下载</h1>
-          <p>使用你在设置中保存的单用户密码。</p>
+          <p>使用控制台密码登录。</p>
           <input
             aria-label="登录密码"
             type="password"

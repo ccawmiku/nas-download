@@ -4,37 +4,10 @@ import socket
 import threading
 import time
 from pathlib import Path
-from core.config import read_json, write_json
-from core.media import convert, publish
+from core.archive import receipt_path
+from core.media import convert
+from .archive import archive_state, finish_receipt, recover_receipts
 from .client import Client
-
-
-def finish_receipt(client, receipt, path):
-    source, chosen = Path(receipt["source"]), Path(receipt["chosen"])
-    destination = publish(source, chosen, Path(receipt["archive_target"]), path)
-    receipt = read_json(path)
-    report = {
-        **receipt["report"],
-        "target": str(destination),
-        "output_bytes": destination.stat().st_size,
-    }
-    client.request("/internal/execution/assets/" + receipt["id"], report)
-    source.unlink(missing_ok=True)
-    if chosen != source:
-        chosen.unlink(missing_ok=True)
-    path.unlink(missing_ok=True)
-    root = Path(
-        receipt.get(
-            "workspace_root", os.getenv("NAS_WORKSPACE_ROOT", "/media/.nas-workspace")
-        )
-    )
-    parent = source.parent
-    while parent != root and parent.is_relative_to(root):
-        try:
-            parent.rmdir()
-        except OSError:
-            break
-        parent = parent.parent
 
 
 def main():
@@ -61,8 +34,7 @@ def main():
             result = client.request("/internal/heartbeat", status)
             root = Path(result["settings"]["workspace_root"])
             root.mkdir(parents=True, exist_ok=True)
-            for path in root.rglob(".archive-*.json"):
-                finish_receipt(client, read_json(path), path)
+            recover_receipts(client, root)
             if not ready:
                 time.sleep(10)
                 continue
@@ -91,9 +63,7 @@ def main():
 
             thread = threading.Thread(target=heartbeat, daemon=True)
             thread.start()
-            receipt_path = Path(job["source"]).parent / (
-                ".archive-" + job["id"] + ".json"
-            )
+            journal = receipt_path(archive_state(), job["id"], job["attempt"])
             try:
                 source = Path(job["source"])
                 chosen, reason, info = convert(
@@ -110,7 +80,6 @@ def main():
                     "source": str(source),
                     "chosen": str(chosen),
                     "archive_target": job["original_target"],
-                    "workspace_root": str(root),
                     "report": {
                         **identity,
                         "state": "complete",
@@ -118,8 +87,8 @@ def main():
                         "details": {**job["details"], "media": info},
                     },
                 }
-                write_json(receipt_path, receipt)
-                finish_receipt(client, receipt, receipt_path)
+                if not finish_receipt(client, journal, receipt):
+                    raise RuntimeError("入库恢复锁正忙")
                 client.log(
                     job["platform"],
                     reason + " · " + Path(job["original_target"]).name,
@@ -131,7 +100,7 @@ def main():
                     )
             except Exception as error:
                 # A publication receipt is retried on reconnect, never marked as a failed conversion.
-                if not receipt_path.exists():
+                if not journal.exists():
                     try:
                         client.request(
                             "/internal/execution/assets/" + job["id"],

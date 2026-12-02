@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X · 每日一次 NAS 后台自动采集
 // @namespace    https://yaemiko.lol/nas-download
-// @version      1.1.0
+// @version      1.1.1
 // @description  每天自动执行一次 X 点赞增量直推 NAS（采用原生 once 每日锁 + 手动运行一次必执行，支持按滚动上限动态调整超时、NAS 接口回执轮询与失败自动重试）
 // @crontab      * * once * *
 // @storageName  nas_prod_x_v1
@@ -47,7 +47,7 @@
 
   const endpoint = (host, port, path) => {
     const rawHost = String(host || '192.168.1.20').trim();
-    const rawPort = String(port || '14001').trim();
+    const rawPort = String(port ?? '14001').trim();
     const url = new URL(/^https?:\/\//i.test(rawHost) ? rawHost : `http://${rawHost}`);
     if (rawPort && !url.port) url.port = rawPort;
     url.pathname = String(path || '').startsWith('/') ? path : `/${path || ''}`;
@@ -241,7 +241,12 @@
     });
 
   return (async () => {
-    const config = await getValue(STORAGE_KEYS.CONFIG, {});
+    const config = {...await getValue(STORAGE_KEYS.CONFIG, {})};
+    if (GM_getValue('nas.enabled', false) === true) {
+      config.host = String(GM_getValue('nas.host', '')).trim();
+      config.port = String(GM_getValue('nas.port', '')).trim();
+      config.token = config.host ? String(GM_getValue('nas.token', '')).trim() : '';
+    }
     const dailyState = await getValue(STORAGE_KEYS.DAILY_STATE, {});
 
     if (!config?.token) {

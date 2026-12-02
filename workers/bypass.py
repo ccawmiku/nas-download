@@ -2,30 +2,25 @@
 
 import socket
 from pathlib import Path
-from core.config import read_json, write_json
+from core.archive import receipt_path
 from core.media import VIDEO_EXTENSIONS, probe, validate_video
+from .archive import archive_state, finish_receipt, recover_receipts
 from .client import Client, ExecutionLease
-from .media_worker import finish_receipt
 
 
 def drain_one():
     client = Client()
     owner = "bypass-" + socket.gethostname()
-    # Also finish acknowledged-or-published originals while the media service
-    # is absent. These receipts belong to this fallback worker only.
     status = client.request("/internal/workspace/status")
     root = Path(status["settings"]["workspace_root"])
-    for path in root.rglob(".archive-*.json"):
-        receipt = read_json(path)
-        if receipt.get("report", {}).get("owner") == owner:
-            finish_receipt(client, receipt, path)
+    recover_receipts(client, root)
     result = client.request("/internal/bypass/claim", {"owner": owner})
     job = result["job"]
     if not job:
         return
     identity = {"owner": owner, "attempt": job["attempt"]}
     source = Path(job["source"])
-    path = source.parent / (".archive-" + job["id"] + ".json")
+    journal = receipt_path(archive_state(), job["id"], job["attempt"])
     lease = ExecutionLease("assets", job["id"], identity)
     lease.__enter__()
     try:
@@ -40,7 +35,6 @@ def drain_one():
             "source": str(source),
             "chosen": str(source),
             "archive_target": job["original_target"],
-            "workspace_root": result["settings"]["workspace_root"],
             "report": {
                 **identity,
                 "state": "complete",
@@ -48,10 +42,10 @@ def drain_one():
                 "details": job["details"],
             },
         }
-        write_json(path, receipt)
-        finish_receipt(client, receipt, path)
+        if not finish_receipt(client, journal, receipt):
+            raise RuntimeError("入库恢复锁正忙")
     except Exception as error:
-        if not path.exists():
+        if not journal.exists():
             client.request(
                 "/internal/execution/assets/" + job["id"],
                 {**identity, "state": "failed", "reason": str(error)},

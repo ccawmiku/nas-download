@@ -1,4 +1,5 @@
 import json
+import hashlib
 import random
 import time
 import os
@@ -6,16 +7,18 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.error import HTTPError
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from core import app as server
+from core.archive import pinned_directory, publication_lock, receipt_path
 from core.config import DEFAULTS, write_json
 from core.store import Store
 from core import media
-from workers.media_worker import finish_receipt
+from workers import archive, bypass
 
 
 def test_telegram_gateway_forwards_json_content_type(client, monkeypatch):
@@ -32,6 +35,54 @@ def test_telegram_gateway_forwards_json_content_type(client, monkeypatch):
     monkeypatch.setattr(server.httpx, 'AsyncClient', lambda **kwargs: async_client(transport=httpx.MockTransport(accept), **kwargs))
     response = client.post('/api/telegram/api/controls/limit', json={'megabytes_per_second': 2})
     assert response.status_code == 200 and response.json() == {'ok': True}
+
+
+def test_telegram_gateway_keeps_documents_as_downloads_and_video_seekable(client, monkeypatch):
+    import httpx
+
+    async_client = httpx.AsyncClient
+
+    def accept(request):
+        if request.url.path.startswith("/files/files/"):
+            assert request.url.path == "/files/files/notes #1.html"
+            return httpx.Response(
+                200,
+                stream=httpx.ByteStream(b"<p>Plain notes</p>"),
+                headers={
+                    "Content-Type": "text/html",
+                    "Content-Disposition": "attachment; filename*=utf-8''notes%20%231.html",
+                },
+            )
+        assert request.url.path == "/files/videos/clip.mp4"
+        assert request.headers["range"] == "bytes=0-3"
+        return httpx.Response(
+            206,
+            stream=httpx.ByteStream(b"ftyp"),
+            headers={
+                "Content-Type": "video/mp4",
+                "Content-Range": "bytes 0-3/10",
+                "Accept-Ranges": "bytes",
+            },
+        )
+
+    monkeypatch.setattr(
+        server.httpx, "AsyncClient",
+        lambda **kwargs: async_client(transport=httpx.MockTransport(accept), **kwargs),
+    )
+    document = client.get("/api/telegram/files/files/notes%20%231.html")
+    assert document.status_code == 200
+    assert document.headers["content-type"] == "application/octet-stream"
+    assert document.headers["content-disposition"] == "attachment; filename*=utf-8''notes%20%231.html"
+    assert document.headers["content-security-policy"] == "sandbox; default-src 'none'"
+    assert document.headers["cache-control"] == "private, no-store"
+    assert document.content == b"<p>Plain notes</p>"
+
+    video = client.get("/api/telegram/files/videos/clip.mp4", headers={"Range": "bytes=0-3"})
+    assert video.status_code == 206
+    assert video.headers["content-type"] == "video/mp4"
+    assert video.headers["content-range"] == "bytes 0-3/10"
+    assert video.headers["accept-ranges"] == "bytes"
+    assert video.content == b"ftyp"
 
 
 def test_xhs_legacy_schedule_migrates_can_be_saved_and_enqueues(client, tmp_path, monkeypatch):
@@ -74,6 +125,8 @@ def test_console_standalone_starts_and_saves_threshold_without_worker_package(tm
         NAS_SCHEDULER="false",
         NAS_IMPORT_LEGACY="false",
         NAS_INITIALIZE_CONFIGS="true",
+        NAS_CONSOLE_AUTH_REQUIRED="false",
+        NAS_CONSOLE_INITIAL_PASSWORD="",
         INTERNAL_API_TOKEN="standalone-test",
         PYTHONPATH=str(isolated),
     )
@@ -230,6 +283,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "TOKEN", "private-test-key")
     monkeypatch.setenv("NAS_SCHEDULER", "false")
     monkeypatch.setenv("NAS_INITIALIZE_CONFIGS", "false")
+    monkeypatch.setenv("NAS_CONSOLE_AUTH_REQUIRED", "false")
+    monkeypatch.delenv("NAS_CONSOLE_INITIAL_PASSWORD", raising=False)
     monkeypatch.setenv("NAS_MEDIA_ROOTS", str(tmp_path))
     root = tmp_path / "workspace"
     root.mkdir()
@@ -275,9 +330,39 @@ def test_partial_download_cannot_be_completed_by_one_asset(client, tmp_path):
     assert value["state"] == "failed" and value["metadata"]["download_incomplete"]
 
 
-def test_password_is_opt_in_and_bad_settings_cannot_set_password(client):
+def test_console_requires_deployment_password_by_default(client, monkeypatch):
+    monkeypatch.delenv("NAS_CONSOLE_AUTH_REQUIRED")
+    assert client.get("/healthz").status_code == 200
+    assert client.get("/api/auth/status").json() == {
+        "enabled": True,
+        "authenticated": False,
+        "bootstrap_required": True,
+    }
+    for path in ("/api/settings", "/api/records", "/api/browser-push/token"):
+        assert client.get(path).status_code == 401
+    assert client.patch("/api/settings", json={"password": "not-a-real-password"}).status_code == 401
+    assert not server.store.get("password")
+
+    monkeypatch.setenv("NAS_CONSOLE_INITIAL_PASSWORD", "fixture-bootstrap-password")
+    with TestClient(server.app) as restarted:
+        assert not restarted.get("/api/auth/status").json()["bootstrap_required"]
+        assert restarted.post(
+            "/api/auth/login", json={"password": "fixture-bootstrap-password"}
+        ).status_code == 200
+        assert restarted.get("/api/settings").json()["auth_required"] is True
+        assert restarted.patch("/api/settings", json={"auth_enabled": False}).status_code == 422
+        assert restarted.patch("/api/settings", json={"auth_enabled": True}).status_code == 200
+
+    saved_password = server.store.get("password")
+    monkeypatch.setenv("NAS_CONSOLE_INITIAL_PASSWORD", "different-bootstrap-password")
+    with TestClient(server.app):
+        assert server.store.get("password") == saved_password
+
+
+def test_password_is_opt_in_when_deployment_does_not_require_it(client):
     assert client.get("/api/auth/status").json()["authenticated"]
     assert client.patch("/api/settings", json={"auth_enabled": True}).status_code == 422
+    assert client.patch("/api/settings", json={"password": "x" * 1025}).status_code == 422
     assert (
         client.patch(
             "/api/settings", json={"password": "secret", "log_preview_lines": 2}
@@ -437,39 +522,211 @@ def test_retry_once_then_keep_valid_original(tmp_path, monkeypatch):
         media.convert(source)
 
 
-def test_publish_resume_and_delete_only_after_core_ack(tmp_path):
-    source = tmp_path / "source.png"
+@pytest.fixture
+def archive_job(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("NAS_CORE_DATA", str(tmp_path))
+    source = tmp_path / "workspace" / "telegram" / "one" / "source.png"
+    source.parent.mkdir(parents=True)
     source.write_bytes(b"original-file")
-    chosen = tmp_path / "converted.jpg"
+    chosen = source.with_name(".source.converted.jpg")
     chosen.write_bytes(b"converted")
-    receipt_path = tmp_path / ".archive-one.json"
+    target = tmp_path / "archive-files" / "media.png"
+    headers = {"X-NAS-Download-Token": "private-test-key"}
+    identifier = client.post("/internal/intake", headers=headers, json={
+        "platform": "telegram", "source": str(source), "target": str(target),
+        "details": {"source_id": "telegram-message"},
+    }).json()["id"]
+    job = server.store.claim("assets", "media")
+    assert job["id"] == identifier
+    assert server.store.update_execution("assets", identifier, "media", job["attempt"], state="publishing")
+    identity = {"owner": "media", "attempt": job["attempt"]}
     receipt = {
-        "id": "one",
+        "id": identifier,
         "source": str(source),
         "chosen": str(chosen),
-        "archive_target": str(tmp_path / "archive" / "media.png"),
-        "report": {"owner": "media", "attempt": 1, "state": "complete"},
+        "archive_target": str(target),
+        "report": {**identity, "state": "complete"},
     }
-    write_json(receipt_path, receipt)
 
     class Client:
-        failed = True
+        disconnect = None
 
-        def request(self, path, payload):
-            if self.failed:
-                raise RuntimeError("core disconnected")
-            return {"ok": True}
+        def request(self, path, payload=None):
+            completing = payload and payload.get("state") == "complete"
+            if completing and self.disconnect == "before_ack":
+                raise RuntimeError("core disconnected before acknowledgement")
+            response = (
+                client.get(path, headers=headers) if payload is None
+                else client.post(path, headers=headers, json=payload)
+            )
+            if response.is_error:
+                raise HTTPError(path, response.status_code, response.text, None, None)
+            if completing and self.disconnect == "after_ack":
+                raise RuntimeError("core disconnected after acknowledgement")
+            return response.json()
 
-    client = Client()
-    with pytest.raises(RuntimeError):
-        finish_receipt(client, receipt, receipt_path)
+    return Client(), receipt, receipt_path(tmp_path, identifier, job["attempt"])
+
+
+@pytest.mark.parametrize("phase", ["before_ack", "after_ack", "after_staging_cleanup"])
+def test_publish_resume_and_delete_only_after_core_ack(archive_job, phase):
+    client, receipt, journal = archive_job
+    source, chosen = Path(receipt["source"]), Path(receipt["chosen"])
+    client.disconnect = "before_ack" if phase == "before_ack" else "after_ack"
+    with pytest.raises(RuntimeError, match="core disconnected"):
+        archive.finish_receipt(client, journal, receipt)
     assert source.exists() and chosen.exists()
-    destination = Path(json.loads(receipt_path.read_text())["destination"])
+    destination = Path(json.loads(journal.read_text())["destination"])
     assert destination.read_bytes() == b"converted"
-    client.failed = False
-    finish_receipt(client, json.loads(receipt_path.read_text()), receipt_path)
-    assert not source.exists() and not chosen.exists() and not receipt_path.exists()
+    if phase in {"after_ack", "after_staging_cleanup"}:
+        # The service may have stopped between deleting its two staged files.
+        source.unlink()
+    if phase == "after_staging_cleanup":
+        chosen.unlink()
+        source.parent.rmdir()
+    client.disconnect = None
+    assert archive.finish_receipt(client, journal)
+    assert not source.exists() and not chosen.exists() and not journal.exists()
     assert list(destination.parent.iterdir()) == [destination]
+    record = client.request("/internal/record/telegram/telegram-message")
+    assert record["state"] == "complete" and record["files"] == [str(destination)]
+
+
+@pytest.mark.parametrize("state", ["publishing", "interrupted", "complete"])
+def test_legacy_receipt_preserves_numbered_archive(archive_job, state):
+    client, receipt, journal = archive_job
+    identifier = receipt["id"]
+    source, chosen = Path(receipt["source"]), Path(receipt["chosen"])
+    legacy = source.with_name(f".archive-{identifier}.json")
+    target = Path(receipt["archive_target"]).with_suffix(".jpg")
+    target.parent.mkdir()
+    target.write_bytes(b"previous file")
+    published = target.with_name("media (1).jpg")
+    published.write_bytes(chosen.read_bytes())
+    write_json(legacy, {
+        **receipt, "destination": str(published), "bytes": published.stat().st_size,
+        "sha256": hashlib.sha256(chosen.read_bytes()).hexdigest(),
+    })
+    if state == "interrupted":
+        with server.store.connect() as db:
+            db.execute("UPDATE assets SET state='interrupted',lease=0 WHERE id=?", (identifier,))
+    elif state == "complete":
+        client.request("/internal/execution/assets/" + identifier, {
+            **receipt["report"], "target": str(published), "output_bytes": published.stat().st_size,
+        })
+        source.unlink()
+        chosen.unlink()
+    assert archive.finish_receipt(client, legacy)
+    assert sorted(item.name for item in target.parent.iterdir()) == ["media (1).jpg", "media.jpg"]
+    assert target.read_bytes() == b"previous file" and published.read_bytes() == b"converted"
+    assert not any(path.exists() for path in (source, chosen, legacy, journal))
+
+
+def test_legacy_receipt_without_checkpoint_can_publish_original(archive_job):
+    client, receipt, journal = archive_job
+    source = Path(receipt["source"])
+    legacy = source.with_name(f".archive-{receipt['id']}.json")
+    write_json(legacy, {**receipt, "chosen": str(source)})
+    assert archive.finish_receipt(client, legacy)
+    assert Path(receipt["archive_target"]).read_bytes() == b"original-file"
+    assert not any(path.exists() for path in (source, legacy, journal))
+
+
+@pytest.mark.parametrize("field", ["attempt", "chosen", "destination"])
+def test_archive_requires_current_attempt_and_matching_paths(archive_job, monkeypatch, field):
+    client, receipt, journal = archive_job
+    source = Path(receipt["source"])
+    legacy = source.with_name(f".archive-{receipt['id']}.json")
+    if field == "attempt":
+        receipt["report"]["attempt"] += 1
+    elif field == "chosen":
+        receipt["chosen"] = str(source.with_name("another-picture.jpg"))
+    else:
+        receipt["destination"] = str(Path(receipt["archive_target"]).with_name("another-picture.jpg"))
+    write_json(legacy, receipt)
+    monkeypatch.setattr(archive, "publish", lambda *args, **kw: pytest.fail("publication was reached"))
+    with pytest.raises(ValueError, match="不匹配"):
+        archive.finish_receipt(client, legacy)
+    assert legacy.exists() and source.exists() and not journal.exists()
+    assert not Path(receipt["archive_target"]).parent.exists()
+
+
+def test_archive_fences_another_publisher_and_rejects_stale_lease(archive_job):
+    client, receipt, journal = archive_job
+    identifier = receipt["id"]
+    endpoint = "/internal/archive/" + identifier
+    write_json(journal, receipt)
+    with publication_lock(journal.parent, identifier) as locked:
+        assert locked
+        assert archive.finish_receipt(client, journal) is False
+    with pytest.raises(HTTPError) as rejected:
+        client.request(endpoint, {"owner": "media", "attempt": 2})
+    assert rejected.value.code == 409
+    assert journal.exists() and not Path(receipt["archive_target"]).parent.exists()
+    assert archive.finish_receipt(client, journal)
+
+
+def test_archive_waits_for_active_job_and_blocks_manual_retry(archive_job):
+    client, receipt, journal = archive_job
+    identifier = receipt["id"]
+    write_json(journal, receipt)
+    next_source = Path(receipt["source"]).with_name("next.png")
+    next_source.write_bytes(b"another original")
+    next_task = client.request("/internal/intake", {
+        "platform": "telegram", "source": str(next_source),
+        "target": str(Path(receipt["archive_target"]).with_name("next.png")),
+    })
+    with server.store.connect() as db:
+        db.execute("UPDATE assets SET lease=0 WHERE id=?", (identifier,))
+    active = server.store.claim("assets", "second-media")
+    assert active["id"] == next_task["id"]
+    with pytest.raises(HTTPError) as rejected:
+        client.request("/api/assets/" + identifier + "/retry", {})
+    assert rejected.value.code == 409
+    with pytest.raises(HTTPError) as rejected:
+        archive.finish_receipt(client, journal)
+    assert rejected.value.code == 409
+    assert journal.exists() and not Path(receipt["archive_target"]).parent.exists()
+    assert server.store.update_execution("assets", active["id"], active["owner"], active["attempt"], state="failed")
+    assert archive.finish_receipt(client, journal)
+
+
+def test_archive_removes_incomplete_private_copy_before_retry(archive_job):
+    client, receipt, journal = archive_job
+    target = Path(receipt["archive_target"]).with_suffix(".jpg")
+    target.parent.mkdir()
+    partial = target.with_name(f".{target.name}.{'a' * 16}.publishing")
+    partial.write_bytes(b"incomplete copy")
+    write_json(journal, {**receipt, "temporary": str(partial)})
+    assert archive.finish_receipt(client, journal)
+    assert not partial.exists()
+    assert target.read_bytes() == b"converted"
+
+
+def test_bypass_claim_publishes_the_original(archive_job, monkeypatch):
+    client, receipt, _ = archive_job
+    identifier = receipt["id"]
+    with server.store.connect() as db:
+        db.execute("UPDATE assets SET state='queued' WHERE id=?", (identifier,))
+    monkeypatch.setattr(bypass, "Client", lambda: client)
+    bypass.drain_one()
+    assert Path(receipt["archive_target"]).read_bytes() == b"original-file"
+    assert not Path(receipt["source"]).exists()
+    assert Path(receipt["chosen"]).read_bytes() == b"converted"
+    assert client.request("/internal/archive/" + identifier)["job"]["state"] == "complete"
+
+
+def test_archive_directory_rejects_linked_component(tmp_path):
+    actual = tmp_path / "ordinary-directory"
+    actual.mkdir()
+    alias = tmp_path / "linked-directory"
+    try:
+        alias.symlink_to(actual, target_is_directory=True)
+    except OSError:
+        pytest.skip("creating a directory symlink requires extra privileges")
+    with pytest.raises(OSError):
+        with pinned_directory(alias):
+            pytest.fail("linked directory was approved")
 
 
 def test_hardware_command_has_no_resize_and_limits_pacing():

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小红书 · NAS 下载工作台
 // @namespace    xhs_downloader
-// @version      3.7.1
+// @version      3.7.2
 // @description  点赞和收藏按作品 ID 向 NAS 增量对账、实时追捕失败作品新鲜链接（如 12/18→18/18）、连续已归档早停与流式推送，支持失败作品自动重推、详情抓图直推与每日后台回执
 // @match        https://www.xiaohongshu.com/*
 // @match        https://xiaohongshu.com/*
@@ -26,6 +26,33 @@
 // @noframes
 // ==/UserScript==
 
+/* ==UserConfig==
+nas:
+  enabled:
+    title: 使用此处的 NAS 连接
+    description: 关闭时沿用扩展中原有的连接和令牌。启用时请在此填写主机和令牌。
+    type: checkbox
+    default: false
+  host:
+    title: NAS 主机
+    type: text
+    default: ""
+  port:
+    title: NAS 端口
+    description: 直连默认部署请填 14001。使用 HTTPS 默认端口或主机地址已含端口时可留空。
+    type: text
+    default: ""
+  path:
+    title: 接收路径
+    type: text
+    default: "/api/xhs/links"
+  token:
+    title: 浏览器推送令牌
+    type: text
+    password: true
+    default: ""
+==/UserConfig== */
+
 // Rebuilt for ccawmiku/nas-download; source project: JoeanAmier/XHS-Downloader (GPL-3.0).
 (() => {
     'use strict';
@@ -36,6 +63,7 @@
         BG_RESULT: 'nas_prod_xhs_bg_result',
         ERROR_CACHE: 'nas_prod_xhs_error_cache',
     };
+    const NAS_SETUP_HINT = '请先在脚本管理器的扩展面板配置 NAS 连接与推送令牌。';
 
     const unwrap = value => value?._rawValue ?? value?.value ?? value;
     const noteId = value =>
@@ -452,14 +480,24 @@
 
     const loadConfig = () => {
         const saved = GM_getValue(STORAGE_KEYS.CONFIG, null) || {};
+        const useExtensionConnection = GM_getValue('nas.enabled', false) === true;
+        const host = useExtensionConnection
+            ? String(GM_getValue('nas.host', '')).trim()
+            : String(saved.host ?? GM_getValue('dockerHost', '192.168.1.20'));
         const modesList = Array.isArray(saved.bgModes) && saved.bgModes.length
             ? saved.bgModes.filter(m => m === 'liked' || m === 'saved')
             : ['liked', 'saved'];
         return {
-            host: String(saved.host ?? GM_getValue('dockerHost', '192.168.1.20')),
-            port: String(saved.port ?? GM_getValue('dockerPort', '14001')),
-            path: String(saved.path ?? GM_getValue('dockerPath', '/api/xhs/links')),
-            token: String(saved.token ?? GM_getValue('nasSubmitToken', '')),
+            host,
+            port: useExtensionConnection
+                ? String(GM_getValue('nas.port', '')).trim()
+                : String(saved.port ?? GM_getValue('dockerPort', '14001')),
+            path: useExtensionConnection
+                ? String(GM_getValue('nas.path', '')).trim() || '/api/xhs/links'
+                : String(saved.path ?? GM_getValue('dockerPath', '/api/xhs/links')),
+            token: useExtensionConnection
+                ? (host ? String(GM_getValue('nas.token', '')).trim() : '')
+                : String(saved.token ?? GM_getValue('nasSubmitToken', '')),
             max: Number(saved.max ?? GM_getValue('nasMaxScrolls', 100)) || 100,
             maxBgScrolls: saved.idSync ? Number(saved.maxBgScrolls) || 300 : Math.max(300, Number(saved.maxBgScrolls) || 0),
             stopConsecutive: saved.stopConsecutive !== undefined ? Math.max(0, Number(saved.stopConsecutive) || 0) : 30,
@@ -473,16 +511,10 @@
     };
 
     let config = loadConfig();
-    const saveConfig = async nextCfg => {
-        config = {...config, ...nextCfg};
-        await gmSetAll({
-            [STORAGE_KEYS.CONFIG]: config,
-            dockerHost: config.host,
-            dockerPort: config.port,
-            dockerPath: config.path,
-            nasSubmitToken: config.token,
-            nasMaxScrolls: config.max,
-        });
+    const savePreferences = async preferences => {
+        const saved = GM_getValue(STORAGE_KEYS.CONFIG, null) || {};
+        await gmSetAll({[STORAGE_KEYS.CONFIG]: {...saved, ...preferences}});
+        config = loadConfig();
     };
 
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -1050,7 +1082,9 @@
                         return;
                     }
                     if (response.status < 200 || response.status >= 300) {
-                        reject(new Error(extractErrorMessage(response.status, response.responseText)));
+                        const detail = response.responseText || '';
+                        const safeDetail = token ? detail.replaceAll(token, '[已隐藏]') : detail;
+                        reject(new Error(extractErrorMessage(response.status, safeDetail)));
                         return;
                     }
                     try {
@@ -1079,7 +1113,7 @@
 
     const fetchNasErrors = async cfg => {
         if (!cfg?.token) {
-            throw new Error('请先设置并保存「推送授权 (X-NAS-Submit-Token)」。');
+            throw new Error(NAS_SETUP_HINT);
         }
         const url = endpoint(cfg.host, cfg.port, '/api/browser-push/errors?platform=xhs&limit=200');
         const data = await gmGetJson(url, cfg.token);
@@ -1090,7 +1124,7 @@
 
     const dismissNasError = async (cfg, sourceId) => {
         if (!cfg?.token) {
-            throw new Error('请先设置并保存「推送授权 (X-NAS-Submit-Token)」。');
+            throw new Error(NAS_SETUP_HINT);
         }
         return gmPostJson(endpoint(cfg.host, cfg.port, '/api/browser-push/errors/dismiss'), cfg.token, {
             platform: 'xhs',
@@ -1100,7 +1134,7 @@
 
     const pushXhsDirect = async (cfg, items, opts = {}) => {
         if (!cfg?.token) {
-            throw new Error('请先设置并保存「推送授权 (X-NAS-Submit-Token)」。');
+            throw new Error(NAS_SETUP_HINT);
         }
         return gmPostJson(endpoint(cfg.host, cfg.port, '/api/xhs/direct'), cfg.token, {
             items,
@@ -1701,7 +1735,7 @@
         if (!config.bgProfileUrl || (me && me === acc)) {
             const cleanUrl = `${location.origin}/user/profile/${acc}`;
             if (config.bgProfileUrl !== cleanUrl) {
-                saveConfig({bgProfileUrl: cleanUrl}).catch(() => {});
+                savePreferences({bgProfileUrl: cleanUrl}).catch(() => {});
             }
         }
     };
@@ -1787,13 +1821,11 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
     <button id="reset-daily" class="quiet">重置今日锁</button>
   </div>
 </div>
-<div id="status" role="status" aria-live="polite">准备就绪。先设置 Docker 地址与授权 Token，再选择作品。</div><progress class="hidden" id="progress"></progress>
-<details class="box"><summary>NAS 连接、授权与后台计划设置</summary>
-  <label>Docker 主机<input id="host" placeholder="192.168.1.20 或 https://nas.example.com"></label>
-  <div class="row"><label class="grow">端口<input id="port"></label><label class="grow">手动滚动上限<input id="max" type="number" min="1" max="1000"></label><label class="grow">后台滚动上限<input id="max-bg" type="number" min="1" max="1000"></label></div>
+<div id="status" role="status" aria-live="polite">准备就绪。可读取已加载的作品。</div><progress class="hidden" id="progress"></progress>
+<details class="box"><summary>采集与后台计划设置</summary>
+  <p class="muted">请在脚本管理器的扩展面板配置 NAS 连接与推送令牌。</p>
+  <div class="row"><label class="grow">手动滚动上限<input id="max" type="number" min="1" max="1000"></label><label class="grow">后台滚动上限<input id="max-bg" type="number" min="1" max="1000"></label></div>
   <div class="row"><label class="grow">早停连续已归档数（0=全量不早停）<input id="stop-consecutive" type="number" min="0" max="500"></label></div>
-  <label>接收路径<input id="path"></label>
-  <label>推送授权 (X-NAS-Submit-Token)<input id="token" type="password" autocomplete="off"></label>
   <label>每日后台个人主页 URL<input id="bg-url" placeholder="https://www.xiaohongshu.com/user/profile/..."></label>
   <label class="inline"><input id="daily-enabled" type="checkbox"> 启用「小红书 · 每日一次」后台同步</label>
   <div class="row" style="margin:6px 0">
@@ -1804,7 +1836,6 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
     <button id="settings" class="primary">保存设置</button>
     <button id="test-conn" class="grow">测试 NAS 连接与授权</button>
   </div>
-  <p class="muted">授权从 NAS 控制台「浏览器直推 / 设置」复制；测试结果也会同步显示在 NAS 控制台。</p>
 </details>
 </div></section>`;
     const ensureMounted = () => {
@@ -2236,7 +2267,7 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
     }
 
     const triggerManualBgTab = async targetMode => {
-        if (!config.token) throw new Error('请先在设置中填写并保存 NAS Token。');
+        if (!config.token) throw new Error(NAS_SETUP_HINT);
         const profile = config.bgProfileUrl || (activeAccount() ? `${location.origin}/user/profile/${activeAccount()}` : '');
         if (!profile) throw new Error('请先打开自己的小红书主页，或填写「每日后台个人主页 URL」。');
         const runId = `xhs_manual_${targetMode}_${Date.now()}`;
@@ -2273,10 +2304,6 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
     };
 
     const syncFormFields = () => {
-        $('#host').value = config.host;
-        $('#port').value = config.port;
-        $('#path').value = config.path;
-        $('#token').value = config.token;
         $('#max').value = String(config.max);
         $('#max-bg').value = String(config.maxBgScrolls);
         $('#stop-consecutive').value = String(config.stopConsecutive ?? 30);
@@ -2321,7 +2348,7 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
         const acc = activeAccount();
         if (!acc) throw new Error('请先浏览进入您的个人主页（网址包含 /user/profile/...）。');
         const cleanUrl = `${location.origin}/user/profile/${acc}`;
-        await saveConfig({bgProfileUrl: cleanUrl});
+        await savePreferences({bgProfileUrl: cleanUrl});
         syncFormFields();
         status(`已将当前主页设为每日后台采集账号：${cleanUrl}`);
     });
@@ -2459,10 +2486,10 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
     });
 
     $('#auto-retry-error').onchange = () => {
-        saveConfig({autoRetryErrorDetail: Boolean($('#auto-retry-error').checked)}).catch(() => {});
+        savePreferences({autoRetryErrorDetail: Boolean($('#auto-retry-error').checked)}).catch(() => {});
     };
     $('#hunt-errors').onchange = () => {
-        saveConfig({huntErrorsBeforeStop: Boolean($('#hunt-errors').checked)}).catch(() => {});
+        savePreferences({huntErrorsBeforeStop: Boolean($('#hunt-errors').checked)}).catch(() => {});
     };
     $('#capture-detail-direct').onclick = () => execute(async () => {
         await submitDetailDirectNote('', 'workbench');
@@ -2474,10 +2501,6 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
         status('已清空今日完成锁与失败计数，下次后台定时到达即可再次运行。');
     });
     $('#settings').onclick = () => execute(async () => {
-        const nextHost = $('#host').value.trim();
-        const nextPort = $('#port').value.trim();
-        const nextPath = $('#path').value.trim();
-        endpoint(nextHost, nextPort, nextPath);
         const nextMax = Number($('#max').value);
         const nextBgMax = Number($('#max-bg').value);
         const nextStopConsecutive = Number($('#stop-consecutive').value);
@@ -2493,11 +2516,7 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
         const selectedModes = [];
         if ($('#bg-mode-liked').checked) selectedModes.push('liked');
         if ($('#bg-mode-saved').checked) selectedModes.push('saved');
-        await saveConfig({
-            host: nextHost,
-            port: nextPort,
-            path: nextPath,
-            token: $('#token').value.trim(),
+        await savePreferences({
             max: nextMax,
             maxBgScrolls: nextBgMax,
             stopConsecutive: nextStopConsecutive,
@@ -2508,19 +2527,13 @@ progress{width:100%;height:5px;accent-color:#e94465}a{color:#ce3859;text-decorat
             huntErrorsBeforeStop: $('#hunt-errors').checked,
             bgModes: selectedModes.length ? selectedModes : ['liked'],
         });
-        status('连接、授权与每日后台设置已保存。');
+        status('采集与每日后台设置已保存。');
     });
     $('#test-conn').onclick = () => execute(async () => {
-        const cfgNow = {
-            ...config,
-            host: $('#host').value.trim(),
-            port: $('#port').value.trim(),
-            path: $('#path').value.trim(),
-            token: $('#token').value.trim(),
-        };
-        endpoint(cfgNow.host, cfgNow.port, '/api/browser-push/report');
+        config = loadConfig();
+        if (!config.token) throw new Error(NAS_SETUP_HINT);
         await reportToNas(
-            cfgNow,
+            config,
             {
                 source_mode: 'workbench',
                 account: activeAccount() || 'manual-test',
