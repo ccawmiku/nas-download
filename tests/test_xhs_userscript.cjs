@@ -291,14 +291,13 @@ test('selectPushCandidates merges missing and failed refresh works and evaluateX
   assert.equal(released.shouldStop, true);
 });
 
-test('xhs userscript v3.7.1 exposes unified error-hunting UI, Pinia lookup, DOM fallback, and preserves query strings', () => {
+test('xhs userscript exposes unified error-hunting UI, Pinia lookup, DOM fallback, and preserves query strings', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const src = fs.readFileSync(
     path.join(__dirname, '../tools/userscripts/xhs-docker-queue.user.js'),
     'utf8'
   );
-  assert.match(src, /@version\s+3\.7\.1/);
   assert.match(src, /findVueNoteDetail/);
   assert.match(src, /extractXhsDomDetailMedia/);
   assert.match(src, /hunt-errors/);

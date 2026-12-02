@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         小红书 · 每日一次 NAS 后台自动采集
 // @namespace    xhs_downloader
-// @version      1.1.0
+// @version      1.1.1
 // @description  每日自动按作品 ID 与 NAS 核对小红书点赞和收藏，并查询入队回执
 // @crontab      * * once * *
 // @storageName  nas_prod_xhs_v1
@@ -48,7 +48,7 @@
 
   const endpoint = (host, port, path) => {
     const rawHost = String(host || '192.168.1.20').trim();
-    const rawPort = String(port || '14001').trim();
+    const rawPort = String(port ?? '14001').trim();
     const url = new URL(/^https?:\/\//i.test(rawHost) ? rawHost : `http://${rawHost}`);
     if (rawPort && !url.port) url.port = rawPort;
     url.pathname = String(path || '').startsWith('/') ? path : `/${path || ''}`;
@@ -333,7 +333,16 @@
   };
 
   return (async () => {
-    const config = await getValue(STORAGE_KEYS.CONFIG, {});
+    const config = {...await getValue(STORAGE_KEYS.CONFIG, {})};
+    if (GM_getValue('nas.enabled', false) === true) {
+      config.host = String(GM_getValue('nas.host', '')).trim();
+      config.port = String(GM_getValue('nas.port', '')).trim();
+      config.token = config.host ? String(GM_getValue('nas.token', '')).trim() : '';
+    } else {
+      config.host ??= GM_getValue('dockerHost', '192.168.1.20');
+      config.port ??= GM_getValue('dockerPort', '14001');
+      config.token ??= GM_getValue('nasSubmitToken', '');
+    }
     let dailyState = await getValue(STORAGE_KEYS.DAILY_STATE, {});
 
     if (!config?.token) {

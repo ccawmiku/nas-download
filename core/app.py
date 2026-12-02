@@ -9,6 +9,7 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path, PurePosixPath
+from urllib.parse import quote
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request, Response
@@ -17,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
+from .archive import ASSET_ID, receipt_path
 from .config import (
     CONFIG_PATHS,
     DEFAULTS,
@@ -68,6 +70,34 @@ def settings():
     for key in ("workspace", "max_minutes", "schedule"):
         value[key] = {name: saved.get(key, {}).get(name, default) for name, default in DEFAULTS[key].items()}
     return value
+
+
+def console_auth_required():
+    return os.getenv("NAS_CONSOLE_AUTH_REQUIRED", "true").strip().lower() != "false"
+
+
+def console_auth_enabled():
+    return console_auth_required() or settings()["auth_enabled"]
+
+
+def hash_password(password):
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 260000).hex()
+    return {"salt": salt.hex(), "digest": digest}
+
+
+def initialize_console_password():
+    password = os.getenv("NAS_CONSOLE_INITIAL_PASSWORD")
+    if not password or store.get("password"):
+        return
+    if not 12 <= len(password) <= 1024:
+        raise ValueError("NAS_CONSOLE_INITIAL_PASSWORD 须为 12–1024 个字符")
+    credential = hash_password(password)
+    with store.connect() as db:
+        db.execute(
+            "INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO NOTHING",
+            ("password", json.dumps(credential)),
+        )
 
 
 def retire_instagram():
@@ -179,6 +209,7 @@ def schedule_xhs_retries(now):
 
 @asynccontextmanager
 async def lifespan(app):
+    await asyncio.to_thread(initialize_console_password)
     retire_instagram()
     if os.getenv("NAS_INITIALIZE_CONFIGS", "true") == "true":
         from .config import initialize_configs
@@ -263,14 +294,14 @@ async def guard(request: Request, call_next):
         submit_token = store.get("browser_submit_token", "")
         provided = request.headers.get("X-NAS-Submit-Token", "")
         token_ok = bool(submit_token and provided and hmac.compare_digest(provided, submit_token))
-        admin_ok = bool(settings()["auth_enabled"] and valid_session(request.cookies.get("nas_session")))
+        admin_ok = bool(console_auth_enabled() and valid_session(request.cookies.get("nas_session")))
         if not token_ok and not admin_ok:
             return Response(status_code=401)
     elif path.startswith(("/api/", "/media/")) and path not in {
         "/api/auth/status",
         "/api/auth/login",
     }:
-        if settings()["auth_enabled"] and not valid_session(
+        if console_auth_enabled() and not valid_session(
             request.cookies.get("nas_session")
         ):
             return Response(status_code=401)
@@ -287,10 +318,11 @@ def health():
 
 @app.get("/api/auth/status")
 def auth_status(request: Request):
+    enabled = console_auth_enabled()
     return {
-        "enabled": settings()["auth_enabled"],
-        "authenticated": not settings()["auth_enabled"]
-        or valid_session(request.cookies.get("nas_session")),
+        "enabled": enabled,
+        "authenticated": not enabled or valid_session(request.cookies.get("nas_session")),
+        "bootstrap_required": enabled and not bool(store.get("password")),
     }
 
 
@@ -337,14 +369,27 @@ def logout(response: Response):
 
 @app.get("/api/settings")
 def get_settings():
-    return {**settings(), "password_set": bool(store.get("password"))}
+    current = settings()
+    required = console_auth_required()
+    return {
+        **current,
+        "auth_enabled": required or current["auth_enabled"],
+        "auth_required": required,
+        "password_set": bool(store.get("password")),
+    }
 
 
 @app.patch("/api/settings")
 def save_settings(payload: dict):
     current = settings()
+    required = console_auth_required()
+    password = payload.get("password")
+    if password is not None and (not isinstance(password, str) or len(password) > 1024):
+        raise HTTPException(422, "密码须为 1024 个字符以内的文本")
+    if required and "auth_enabled" in payload and payload["auth_enabled"] is not True:
+        raise HTTPException(422, "部署配置要求密码登录")
     for key in DEFAULTS:
-        if key in payload:
+        if key in payload and (key != "auth_enabled" or not required):
             if key in {"workspace", "max_minutes", "schedule"}:
                 if not isinstance(payload[key], dict):
                     raise HTTPException(422, "设置格式无效")
@@ -354,7 +399,7 @@ def save_settings(payload: dict):
     if (
         not isinstance(current["auth_enabled"], bool)
         or current["auth_enabled"]
-        and not (store.get("password") or payload.get("password"))
+        and not (store.get("password") or password)
     ):
         raise HTTPException(422, "启用登录前请设置密码")
     if set(current["workspace"]) != set(PLATFORMS) or any(
@@ -386,17 +431,8 @@ def save_settings(payload: dict):
             raise HTTPException(422, "同步周期无效")
     if str(current["workspace_root"]) != str(settings()["workspace_root"]):
         raise HTTPException(422, "工作区目录由部署配置指定，迁移目录须先完成队列")
-    if payload.get("password"):
-        salt = secrets.token_bytes(16)
-        store.set(
-            "password",
-            {
-                "salt": salt.hex(),
-                "digest": hashlib.pbkdf2_hmac(
-                    "sha256", str(payload["password"]).encode(), salt, 260000
-                ).hex(),
-            },
-        )
+    if password:
+        store.set("password", hash_password(password))
         store.set("session_secret", secrets.token_hex(32))
     store.set("preferences", current)
     return get_settings()
@@ -1455,6 +1491,65 @@ def bypass_claim(payload: dict):
     return {"job": job, "settings": settings()}
 
 
+@app.get("/internal/archive/{identifier}")
+def archive_plan(identifier: str):
+    if not ASSET_ID.fullmatch(identifier):
+        raise HTTPException(404)
+    with store.connect() as db:
+        row = db.execute("SELECT * FROM assets WHERE id=?", (identifier,)).fetchone()
+    if not row:
+        raise HTTPException(404)
+    if row["state"] not in {"publishing", "interrupted", "complete"}:
+        raise HTTPException(409, "入库任务不在可恢复状态")
+    root = Path(settings()["workspace_root"]).resolve()
+    keys = ("source", "original_target", "target") if row["state"] == "complete" else (
+        "source", "original_target"
+    )
+    try:
+        canonical = all(allowed_path(row[key]) == Path(row[key]) for key in keys)
+    except (OSError, RuntimeError):
+        canonical = False
+    if not canonical:
+        raise HTTPException(422, "入库任务路径已变更")
+    source, target = Path(row["source"]), Path(row["original_target"])
+    if root not in source.parents or target.is_relative_to(root):
+        raise HTTPException(422, "入库任务的工作区或归档目录无效")
+    return {"job": store.decode(row), "workspace_root": str(root)}
+
+
+@app.post("/internal/archive/{identifier}")
+def authorize_archive(identifier: str, payload: dict):
+    if not ASSET_ID.fullmatch(identifier):
+        raise HTTPException(404)
+    owner, attempt = payload.get("owner"), payload.get("attempt")
+    if not isinstance(owner, str) or not owner or type(attempt) is not int or attempt < 1:
+        raise HTTPException(422, "无效的入库任务身份")
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT state FROM assets WHERE id=? AND owner=? AND attempt=?",
+            (identifier, owner, attempt),
+        ).fetchone()
+        if (
+            not row
+            or row["state"] not in {"publishing", "interrupted", "complete"}
+            or not receipt_path(store.path.parent, identifier, attempt).is_file()
+        ):
+            raise HTTPException(409, "入库任务或收据已过期")
+        if row["state"] != "complete":
+            now = time.time()
+            if db.execute(
+                "SELECT 1 FROM assets WHERE id<>? AND state IN ('processing','publishing') AND lease>=?",
+                (identifier, now),
+            ).fetchone():
+                raise HTTPException(409, "另一个入库任务正在运行")
+            db.execute(
+                "UPDATE assets SET state='publishing',lease=?,updated=? WHERE id=?",
+                (now + 90, now, identifier),
+            )
+        return {"state": row["state"]}
+
+
 @app.get("/internal/failed/{platform}")
 def failed_records(platform: str, page: int = 1):
     return store.page("records", page, 100, platform, "failed")
@@ -1660,6 +1755,41 @@ def lookup_records(payload: dict):
     return {"records": {row["source_id"]: store.decode(row) for row in rows}}
 
 
+IMAGE_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".bmp": "image/bmp",
+    ".avif": "image/avif",
+    ".heic": "image/heic",
+    ".heif": "image/heif",
+}
+INLINE_MEDIA_TYPES = {
+    **IMAGE_TYPES,
+    ".mp4": "video/mp4",
+    ".mkv": "video/x-matroska",
+    ".mov": "video/quicktime",
+    ".webm": "video/webm",
+    ".m4v": "video/mp4",
+}
+MEDIA_RESPONSE_HEADERS = {
+    "Cache-Control": "private, no-store",
+    "Content-Security-Policy": "sandbox; default-src 'none'",
+}
+
+
+def original_file_response(path: Path):
+    media_type = INLINE_MEDIA_TYPES.get(path.suffix.lower())
+    return FileResponse(
+        path,
+        media_type=media_type or "application/octet-stream",
+        filename=None if media_type else path.name,
+        headers=MEDIA_RESPONSE_HEADERS,
+    )
+
+
 @app.get("/api/records/{platform}/{identifier}/file")
 def record_file(platform: str, identifier: str, index: int = Query(0, ge=0)):
     value = get_record(platform, identifier)
@@ -1668,12 +1798,7 @@ def record_file(platform: str, identifier: str, index: int = Query(0, ge=0)):
     path = allowed_path(value["files"][index])
     if not path.is_file():
         raise HTTPException(404, "文件已被移动或删除")
-    return FileResponse(path)
-
-
-IMAGE_THUMB_EXTENSIONS = frozenset(
-    {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif", ".heic", ".heif"}
-)
+    return original_file_response(path)
 
 
 @app.get("/api/records/{platform}/{identifier}/thumb")
@@ -1689,7 +1814,7 @@ def record_thumb(
     path = allowed_path(value["files"][index])
     if not path.is_file():
         raise HTTPException(404, "文件已被移动或删除")
-    if path.suffix.lower() not in IMAGE_THUMB_EXTENSIONS:
+    if path.suffix.lower() not in IMAGE_TYPES:
         raise HTTPException(404, "仅支持图片缩略图")
 
     stat = path.stat()
@@ -1702,7 +1827,7 @@ def record_thumb(
         return FileResponse(
             thumb_path,
             media_type="image/webp",
-            headers={"Cache-Control": "public, max-age=604800"},
+            headers=MEDIA_RESPONSE_HEADERS,
         )
 
     tmp_thumb = thumb_dir / f"{cache_key}.{os.getpid()}.tmp.webp"
@@ -1720,10 +1845,10 @@ def record_thumb(
         return FileResponse(
             thumb_path,
             media_type="image/webp",
-            headers={"Cache-Control": "public, max-age=604800"},
+            headers=MEDIA_RESPONSE_HEADERS,
         )
     except Exception:
-        return FileResponse(path, headers={"Cache-Control": "public, max-age=3600"})
+        return original_file_response(path)
     finally:
         tmp_thumb.unlink(missing_ok=True)
 
@@ -1807,17 +1932,23 @@ def asset_file(identifier: str):
     path = allowed_path(row["target"] if row["state"] == "complete" else row["source"])
     if not path.is_file():
         raise HTTPException(404)
-    return FileResponse(path)
+    return original_file_response(path)
 
 
 @app.post("/api/assets/{identifier}/{action}")
 def asset_action(identifier: str, action: str):
+    if not ASSET_ID.fullmatch(identifier):
+        raise HTTPException(404)
     with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM assets WHERE id=?", (identifier,)).fetchone()
         if not row:
             raise HTTPException(404)
         source = allowed_path(row["source"])
-        if source.with_name(".archive-" + identifier + ".json").is_file():
+        if (
+            receipt_path(store.path.parent, identifier, row["attempt"]).is_file()
+            or source.with_name(".archive-" + identifier + ".json").is_file()
+        ):
             raise HTTPException(409, "文件正在恢复入库记录，请先恢复处理服务")
         if action == "retry" and row["platform"] not in PLATFORMS:
             raise HTTPException(409, "该平台已移除，无法重试")
@@ -1854,9 +1985,12 @@ def asset_action(identifier: str, action: str):
 @app.api_route("/api/telegram/{path:path}", methods=["GET", "POST", "HEAD"])
 async def telegram_proxy(path: str, request: Request):
     # JSON and media only. Legacy HTML is deliberately absent from the new UI.
-    if not path.startswith(("api/", "files/", "previews/")):
+    if not path.startswith(("api/", "files/", "previews/")) or any(
+        segment in {".", ".."} for segment in path.split("/")
+    ):
         raise HTTPException(404)
-    url = os.getenv("TELEGRAM_URL", "http://telegram-worker:8000") + "/" + path
+    upstream = os.getenv("TELEGRAM_URL", "http://telegram-worker:8000")
+    url = upstream.rstrip("/") + "/" + quote(path, safe="/")
     headers = {"X-NAS-Download-Token": TOKEN}
     if request.headers.get("content-type"):
         headers["Content-Type"] = request.headers["content-type"]
@@ -1882,15 +2016,25 @@ async def telegram_proxy(path: str, request: Request):
         await result.aclose()
         await client.aclose()
 
+    response_headers = {
+        k.lower(): v for k, v in result.headers.items()
+        if k.lower() in {"content-type", "content-range", "accept-ranges", "content-length"}
+    }
+    response_headers.update(MEDIA_RESPONSE_HEADERS)
+    if path.startswith("files/") and result.status_code in {200, 206}:
+        media_type = INLINE_MEDIA_TYPES.get(PurePosixPath(path).suffix.lower())
+        response_headers["content-type"] = media_type or "application/octet-stream"
+        if not media_type:
+            disposition = result.headers.get("content-disposition", "")
+            response_headers["content-disposition"] = (
+                disposition
+                if disposition.partition(";")[0].strip().lower() == "attachment"
+                else "attachment"
+            )
     return StreamingResponse(
         result.aiter_raw(),
         status_code=result.status_code,
-        headers={
-            k: v
-            for k, v in result.headers.items()
-            if k.lower()
-            in {"content-type", "content-range", "accept-ranges", "content-length"}
-        },
+        headers=response_headers,
         background=BackgroundTask(close),
     )
 

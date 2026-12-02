@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X · NAS 下载工作台
 // @namespace    https://yaemiko.lol/nas-download
-// @version      1.3.1
+// @version      1.3.2
 // @description  拦截 X GraphQL 响应直接提取无水印原图与最高码率 MP4 直链，按推文/引用双重归档（方案 A），支持服务端 tweet_id 状态对账、连续已归档早停、流式推送、失败列表同步/自动重推与每日后台回执
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -24,6 +24,33 @@
 // @noframes
 // ==/UserScript==
 
+/* ==UserConfig==
+nas:
+  enabled:
+    title: 使用此处的 NAS 连接
+    description: 关闭时沿用扩展中原有的连接和令牌。启用时请在此填写主机和令牌。
+    type: checkbox
+    default: false
+  host:
+    title: NAS 主机
+    type: text
+    default: ""
+  port:
+    title: NAS 端口
+    description: 直连默认部署请填 14001。使用 HTTPS 默认端口或主机地址已含端口时可留空。
+    type: text
+    default: ""
+  path:
+    title: 接收路径
+    type: text
+    default: "/api/x/direct"
+  token:
+    title: 浏览器推送令牌
+    type: text
+    password: true
+    default: ""
+==/UserConfig== */
+
 (() => {
   'use strict';
 
@@ -36,6 +63,7 @@
     BG_RESULT: 'nas_prod_x_bg_result',
     ERROR_CACHE: 'nas_prod_x_error_cache',
   };
+  const NAS_SETUP_HINT = '请先在脚本管理器的扩展面板配置 NAS 连接与推送令牌。';
 
   const MAX_ANCHORS = 5;
   const CHUNK_SIZE = 200;
@@ -868,20 +896,25 @@
   });
 
   const loadConfig = () => {
-    const saved = typeof GM_getValue === 'function' ? GM_getValue(STORAGE_KEYS.CONFIG, {}) : {};
-    return { ...defaultConfig(), ...(saved && typeof saved === 'object' ? saved : {}) };
+    const cfg = { ...defaultConfig(), ...GM_getValue(STORAGE_KEYS.CONFIG, {}) };
+    if (GM_getValue('nas.enabled', false) !== true) return cfg;
+    const host = String(GM_getValue('nas.host', '')).trim();
+    return {
+      ...cfg,
+      host,
+      port: String(GM_getValue('nas.port', '')).trim(),
+      path: String(GM_getValue('nas.path', '')).trim() || '/api/x/direct',
+      token: host ? String(GM_getValue('nas.token', '')).trim() : '',
+    };
   };
 
-  const saveConfig = async (next) => {
-    if (typeof GM.setValues === 'function') {
-      await GM.setValues({ [STORAGE_KEYS.CONFIG]: next });
-    } else if (typeof GM_setValue === 'function') {
-      GM_setValue(STORAGE_KEYS.CONFIG, next);
-    }
+  const savePreferences = async (preferences) => {
+    const saved = GM_getValue(STORAGE_KEYS.CONFIG, {});
+    await gmSetAll({ [STORAGE_KEYS.CONFIG]: { ...saved, ...preferences } });
   };
 
   const gmSetAll = async (obj) => {
-    if (typeof GM.setValues === 'function') {
+    if (typeof GM !== 'undefined' && typeof GM.setValues === 'function') {
       await GM.setValues(obj);
       return;
     }
@@ -917,12 +950,14 @@
               return;
             }
             if (resp.status < 200 || resp.status >= 300) {
-              reject(new Error(`NAS HTTP ${resp.status}：${resp.responseText?.slice(0, 120) || '请求失败'}`));
+              const detail = resp.responseText || '请求失败';
+              const safeDetail = token ? detail.replaceAll(token, '[已隐藏]') : detail;
+              reject(new Error(`NAS HTTP ${resp.status}：${safeDetail.slice(0, 120)}`));
               return;
             }
             resolve(JSON.parse(resp.responseText || '{}'));
-          } catch (err) {
-            reject(err);
+          } catch {
+            reject(new Error('NAS 返回格式无法解析。'));
           }
         },
         onerror: () => reject(new Error('无法连接 NAS，请检查主机地址、端口或内网连通性')),
@@ -950,8 +985,8 @@
           }
           try {
             resolve(JSON.parse(resp.responseText || '{}'));
-          } catch (err) {
-            reject(err);
+          } catch {
+            reject(new Error('NAS 返回格式无法解析。'));
           }
         },
         onerror: () => reject(new Error('network error')),
@@ -971,7 +1006,7 @@
 
   const reportToNas = async (cfg, payload, { strict = false } = {}) => {
     if (!cfg?.token) {
-      if (strict) throw new Error('请先在设置中填写从 NAS 控制台复制的「推送授权 Token」。');
+      if (strict) throw new Error(NAS_SETUP_HINT);
       return null;
     }
     try {
@@ -1002,7 +1037,7 @@
     const states = {};
     if (!cleanIds.length) return states;
     if (!cfg?.token) {
-      throw new Error('请先在设置中填写从 NAS 控制台复制的「推送授权 Token」。');
+      throw new Error(NAS_SETUP_HINT);
     }
     const url = endpoint(cfg.host, cfg.port, '/api/x/reconcile');
     for (let offset = 0; offset < cleanIds.length; offset += 500) {
@@ -1023,7 +1058,7 @@
     const cleanIds = [...new Set((Array.isArray(ids) ? ids : []).map((x) => String(x || '').trim()).filter((x) => /^\d{1,30}$/.test(x)))];
     if (!cleanIds.length) return { submitted: 0, added: 0, existing: 0, baselineTotal: 0 };
     if (!cfg?.token) {
-      throw new Error('请先在设置中填写从 NAS 控制台复制的「推送授权 Token」。');
+      throw new Error(NAS_SETUP_HINT);
     }
     const url = endpoint(cfg.host, cfg.port, '/api/x/baseline');
     let submitted = 0;
@@ -1051,7 +1086,7 @@
 
   const fetchNasXErrors = async (cfg) => {
     if (!cfg?.token) {
-      throw new Error('请先在设置中填写从 NAS 控制台复制的「推送授权 Token」。');
+      throw new Error(NAS_SETUP_HINT);
     }
     const url = endpoint(cfg.host, cfg.port, '/api/browser-push/errors?platform=x&limit=200');
     const data = await gmGetJson(url, cfg.token);
@@ -1062,7 +1097,7 @@
 
   const dismissNasXError = async (cfg, sourceId) => {
     if (!cfg?.token) {
-      throw new Error('请先在设置中填写从 NAS 控制台复制的「推送授权 Token」。');
+      throw new Error(NAS_SETUP_HINT);
     }
     return postToNas(endpoint(cfg.host, cfg.port, '/api/browser-push/errors/dismiss'), cfg.token, {
       platform: 'x',
@@ -1135,7 +1170,7 @@
     }
 
     if (!cfg.token) {
-      throw new Error('请先在设置中填写从 NAS 控制台复制的「推送授权 Token」。');
+      throw new Error(NAS_SETUP_HINT);
     }
 
     const batchId = `x_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -1339,7 +1374,7 @@
       let totalDiscovered = 0;
       try {
         if (!cfg.token) {
-          throw new Error('请先在设置中填写从 NAS 控制台复制的「推送授权 Token」。');
+          throw new Error(NAS_SETUP_HINT);
         }
         await waitForBgInitialState(8000);
         if (/\/i\/flow\/login|\/login/.test(location.pathname)) {
@@ -1658,18 +1693,15 @@ details summary{cursor:pointer;font-weight:600;color:#334155;font-size:13px}
   </div>
   <div id="status" role="status">就绪：打开点赞页 (/i/history/likes) 或推文详情页即可自动捕获高清直链。</div>
   <details class="box">
-    <summary>NAS 连接与每日后台设置</summary>
-    <label class="field">NAS 主机<input id="cfg-host" placeholder="192.168.1.20 或 https://..."></label>
+    <summary>采集与每日后台设置</summary>
+    <p class="muted">请在脚本管理器的扩展面板配置 NAS 连接与推送令牌。</p>
     <div class="row">
-      <label class="field grow">端口<input id="cfg-port"></label>
       <label class="field grow">最大手动滚动<input id="cfg-max-scroll" type="number" min="1" max="1000"></label>
       <label class="field grow">后台最大滚动<input id="cfg-bg-scroll" type="number" min="1" max="1000"></label>
     </div>
     <div class="row">
       <label class="field grow">连续已归档早停数（0=全量）<input id="cfg-stop-consecutive" type="number" min="0" max="500"></label>
     </div>
-    <label class="field">直连推送路径<input id="cfg-path"></label>
-    <label class="field">推送授权 Token（从 NAS 控制台复制）<input id="cfg-token" type="password" autocomplete="off"></label>
     <label class="field">后台赞过页目标网址<input id="cfg-bg-url" placeholder="https://x.com/i/history/likes"></label>
     <div class="row spread"><label class="row"><input id="cfg-bg-enabled" type="checkbox" style="width:auto">启用每日一次后台自动检查</label><button id="clear-daily-lock" class="quiet">重置今日锁</button></div>
     <div class="row">
@@ -1818,10 +1850,6 @@ details summary{cursor:pointer;font-weight:600;color:#334155;font-size:13px}
 
     const hydrateSettingsForm = () => {
       cfg = loadConfig();
-      $('#cfg-host').value = cfg.host;
-      $('#cfg-port').value = cfg.port;
-      $('#cfg-path').value = cfg.path;
-      $('#cfg-token').value = cfg.token;
       $('#cfg-max-scroll').value = cfg.maxScrolls;
       $('#cfg-bg-scroll').value = cfg.maxBgScrolls;
       $('#cfg-stop-consecutive').value = cfg.stopConsecutive ?? 15;
@@ -2000,7 +2028,7 @@ details summary{cursor:pointer;font-weight:600;color:#334155;font-size:13px}
     $('#scroll-baseline').onclick = async () => {
       if (scrolling || busy) return;
       cfg = loadConfig();
-      if (!cfg.token) return setStatus('请先填写并保存推送授权 Token。', true);
+      if (!cfg.token) return setStatus(NAS_SETUP_HINT, true);
       scrolling = true;
       busy = true;
       $('#stop-scroll').classList.remove('hidden');
@@ -2110,24 +2138,17 @@ details summary{cursor:pointer;font-weight:600;color:#334155;font-size:13px}
     };
 
     $('#save-cfg').onclick = async () => {
-      const next = {
-        host: $('#cfg-host').value.trim() || '192.168.1.20',
-        port: $('#cfg-port').value.trim() || '14001',
-        path: $('#cfg-path').value.trim() || '/api/x/direct',
-        token: $('#cfg-token').value.trim(),
+      await savePreferences({
         maxScrolls: Math.max(1, Math.min(1000, Number($('#cfg-max-scroll').value || 60))),
         maxBgScrolls: Math.max(1, Math.min(1000, Number($('#cfg-bg-scroll').value || 60))),
         stopConsecutive: Math.max(0, Math.min(500, Number($('#cfg-stop-consecutive').value ?? 15))),
-        flushBatchSize: cfg.flushBatchSize || 30,
         bgTargetUrl: $('#cfg-bg-url').value.trim() || 'https://x.com/i/history/likes',
         dailyBgEnabled: $('#cfg-bg-enabled').checked,
         autoRetryErrorDetail: $('#cfg-auto-retry-error').checked,
-      };
-      endpoint(next.host, next.port, next.path);
-      cfg = next;
-      await saveConfig(next);
+      });
+      cfg = loadConfig();
       refreshView();
-      setStatus('连接与每日后台设置已保存。');
+      setStatus('采集与每日后台设置已保存。');
     };
 
     $('#clear-daily-lock').onclick = async () => {
@@ -2138,7 +2159,7 @@ details summary{cursor:pointer;font-weight:600;color:#334155;font-size:13px}
 
     $('#test-conn').onclick = async () => {
       cfg = loadConfig();
-      if (!cfg.token) return setStatus('请先填写并保存推送授权 Token。', true);
+      if (!cfg.token) return setStatus(NAS_SETUP_HINT, true);
       try {
         await postToNas(endpoint(cfg.host, cfg.port, '/api/browser-push/report'), cfg.token, {
           platform: 'x',
@@ -2214,8 +2235,7 @@ details summary{cursor:pointer;font-weight:600;color:#334155;font-size:13px}
     };
 
     $('#cfg-auto-retry-error').onchange = () => {
-      cfg = { ...loadConfig(), autoRetryErrorDetail: $('#cfg-auto-retry-error').checked };
-      saveConfig(cfg).catch(() => {});
+      savePreferences({ autoRetryErrorDetail: $('#cfg-auto-retry-error').checked }).catch(() => {});
     };
 
     onDetailIngestCallback = () => {

@@ -1,6 +1,6 @@
 # 小红书 NAS 下载工作台
 
-安装或更新两个脚本。工作台为 `tools/userscripts/xhs-docker-queue.user.js`，每日调度脚本为 `tools/userscripts/xhs-nas-bg.user.js`。两个脚本沿用已有账号、连接和调度配置。
+安装或更新工作台 `tools/userscripts/xhs-docker-queue.user.js`。使用脚本猫每日调度时同时更新 `tools/userscripts/xhs-nas-bg.user.js`，两者沿用已有账号、连接和调度配置。首次设置或更换 NAS 地址与推送令牌时，使用[脚本管理器的扩展配置](../README.md#安装与授权步骤)，再重载平台页面。
 
 ## 点赞与收藏增量同步
 
