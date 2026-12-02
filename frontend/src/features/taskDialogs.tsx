@@ -12,10 +12,12 @@ export function Drawer({
   selection,
   close,
   act,
+  error,
 }: {
   selection: { kind: string; row: any } | null;
   close: () => void;
   act: Act;
+  error?: string;
 }) {
   const live = useData(
     selection && ["asset", "task"].includes(selection.kind)
@@ -23,6 +25,7 @@ export function Drawer({
       : null,
   );
   const [fileIndex, setFileIndex] = useState(0);
+  const [deleteFailed, setDeleteFailed] = useState(false);
   if (!selection) return null;
   const { kind } = selection;
   const row = live.value || selection.row;
@@ -69,11 +72,14 @@ export function Drawer({
             <button
               className="danger"
               onClick={async () => {
+                setDeleteFailed(false);
                 if (await act(`/api/assets/${row.id}/delete`, {})) close();
+                else setDeleteFailed(true);
               }}
             >
               确认删除
             </button>
+            {deleteFailed && <div className="notice warning" role="alert">{error || "删除失败，请重试。"}</div>}
           </>
         ) : (
           <>
@@ -199,11 +205,12 @@ export function Drawer({
     </Modal>
   );
 }
-export function AddLinks({ close, act }: { close: () => void; act: Act }) {
+export function AddLinks({ close, act, error }: { close: () => void; act: Act; error?: string }) {
   const [platform, setPlatform] = useState("xhs"),
     [text, setText] = useState(""),
     [confirmXCookie, setConfirmXCookie] = useState(false),
-    [pending, setPending] = useState(false);
+    [pending, setPending] = useState(false),
+    [submitFailed, setSubmitFailed] = useState(false);
   return (
     <Modal className="dialog" label="添加链接下载" onDismiss={close}>
       <form
@@ -212,6 +219,7 @@ export function AddLinks({ close, act }: { close: () => void; act: Act }) {
           e.preventDefault();
           if (platform === "x" && !confirmXCookie) return;
           setPending(true);
+          setSubmitFailed(false);
           try {
             const result =
               platform === "telegram"
@@ -224,6 +232,7 @@ export function AddLinks({ close, act }: { close: () => void; act: Act }) {
                     payload: { urls: text.match(/https?:\/\/[^\s<>]+/g) || [] },
                   });
             if (result) close();
+            else setSubmitFailed(true);
           } finally {
             setPending(false);
           }
@@ -294,6 +303,7 @@ export function AddLinks({ close, act }: { close: () => void; act: Act }) {
         <p className="panel-description">
           重复的运行任务会合并；已下载内容以持久记录判断。
         </p>
+        {submitFailed && <div className="notice warning" role="alert">{error || "提交失败，请重试。"}</div>}
         <button
           className="primary"
           disabled={

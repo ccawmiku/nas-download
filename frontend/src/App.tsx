@@ -271,8 +271,8 @@ export function App() {
           </button>
         </div>
       )}
-      {selection && <Drawer {...{ selection, act }} close={() => setSelection(null)} />}
-      {add && <AddLinks close={() => setAdd(false)} act={act} />}
+      {selection && <Drawer {...{ selection, act }} error={notice?.error ? notice.text : undefined} close={() => setSelection(null)} />}
+      {add && <AddLinks close={() => setAdd(false)} act={act} error={notice?.error ? notice.text : undefined} />}
     </div>
   );
 }

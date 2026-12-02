@@ -16,21 +16,19 @@
 
 ## 控制台功能总览
 
-Web 界面划分为八个功能页，默认要求控制台密码登录：
+控制台默认要求密码登录。顶栏提供添加链接、刷新和浅色、深色、系统外观切换。
 
-- **总览**：查看各执行服务心跳、最近成功同步时间、任务数量、最近任务摘要，以及固定上游依赖的更新检测状态。
-- **浏览器推送**：查看并轮换浏览器推送授权 `X-NAS-Submit-Token`，统计 X / 小红书浏览器端推送记录与 X 基线库存量。
-- **下载**：手动投放下载链接、触发增量同步、查看任务进度与取消/重试，以及管理 Telegram 下载控制、速率限制（`limit_enabled` / `limit_mb`）与分页历史。
-- **工作区**：管理经工作区的待处理/失败转码文件并统计累计节省空间（`saved_bytes_total`）。
-  - 视频优先使用 `hevc_qsv` 转码，PNG 在实际可缩小且非透明/非动画时转为 `quality=95` 的 JPEG；不符合更小体积要求时自动保留原件。
-  - 媒体服务不可用时支持自动旁路（bypass）并在恢复后核对交付与入库收据。
-- **媒体记录**：按内容聚合展示已归档记录与全部文件。
-  - 支持 **瀑布流 / 列表双视图切换**（默认瀑布流，偏好持久化在浏览器 `localStorage`）。
-  - 图片自动请求服务端缓存接口 `GET /api/records/{platform}/{identifier}/thumb`（由 `Pillow` 生成 WEBP 缩略图并按文件 mtime/体积缓存于 `/state/core/thumbs`），视频使用 `<video preload="metadata">` 预览，多文件条目显示 `P` 角标。
-- **错误列表**：统一汇总五个平台尚未解决的下载失败项，支持按平台、链接或原因过滤及隐藏条目（隐藏仅移除列表显示，保留已下载文件与原始数据库记录）。
-- **平台与设置**：配置五平台凭证/保存目录、工作区开关、同步间隔（小时）、单次最大运行时长（分钟）、控制台登录密码以及 **Bark 静默告警**。
-  - Bark 推送地址 `https://api.day.app/密钥/` 单独保存在核心状态目录的私有 `bark.json`（接口不回显、不入库）。每 5 分钟检查一次异常，故障持续超过 10 分钟才以 `passive` 级别发出摘要；滚动 24 小时最多 1 条、同类问题间隔至少 72 小时，内容仅包含平台/数量与服务或磁盘健康状态，不泄露标题、链接、路径或凭证。
-- **日志**：实时查看系统运行日志（默认展示最近配置行数，支持完整日志分页与导出）。
+- **运行总览**展示执行服务心跳、工作区状态、近期任务、推送摘要、最近成功同步和平台调度。
+- **浏览器采集**展示 X 和小红书的推送流水、失败和基线数量。展开「推送授权与接口」可查看、复制和轮换 `X-NAS-Submit-Token`。
+- **下载任务**支持手动提交、增量同步、进度查看、取消和重试。「Telegram 实时下载」管理下载控制、速率限制（`limit_enabled` / `limit_mb`）与分页历史。
+- **处理工作区**列出待处理、校验、入库、失败及恢复记录，并统计累计节省空间（`saved_bytes_total`）。视频优先使用 `hevc_qsv`。非透明、非动画 PNG 在实际缩小的条件下转为 JPEG（质量 95）。服务不可用时媒体会旁路入库，恢复后核对交付与入库收据。
+- **媒体归档**支持瀑布流、列表及多文件预览。媒体类型筛选作用于当前页，平台、状态和搜索由 NAS 分页。缩略图沿用 `GET /api/records/{platform}/{identifier}/thumb` 和 `/state/core/thumbs` 缓存，视频接近视口时读取元数据。浏览器会记住列表视图偏好。
+- **失败恢复**集中展示五个平台的下载失败，支持筛选、查看来源和隐藏。可直接转到推送授权、Telegram 连接、下载任务、工作区或日志排查。
+- **系统日志**支持预览、全文分页、筛选和导出。**依赖版本**显示已安装和可评估更新。
+- **平台配置**管理五个平台的凭证、下载目录、同步间隔、任务时长和处理规则。**系统设置**管理登录、浏览器授权、Bark、日志预览和工作区策略。
+  - Bark 地址单独保存于核心状态目录的私有 `bark.json`。每 5 分钟检查一次异常，持续超过 10 分钟后以 `passive` 级别发送摘要。滚动 24 小时最多 1 条，同类故障至少间隔 72 小时。摘要仅包含平台、数量及健康状态。
+
+界面分区和旧入口映射见[设计与迁移文档](docs/design/README.md)，截图和验收命令见[验证记录](docs/design/verification.md)。
 
 ---
 
@@ -72,7 +70,7 @@ Web 界面划分为八个功能页，默认要求控制台密码登录：
 ### 安装与授权步骤
 
 1. 从 [tools/userscripts/](tools/userscripts) 导入或原地更新对应平台的 `queue` 工作台。如需每日后台定时，在脚本猫中一同安装或更新相应的 `bg` 脚本。升级后重载已打开的平台页面，已有连接与令牌可直接使用。
-2. 首次配置或更换凭据时，从 NAS 控制台 **「浏览器推送」** 复制 `X-NAS-Submit-Token`，在脚本管理器扩展自己的面板内填写。
+2. 首次配置或更换凭据时，从 NAS 控制台 **「浏览器采集 → 推送授权与接口」** 复制 `X-NAS-Submit-Token`，在脚本管理器扩展自己的面板内填写。
    - **脚本猫**：打开工作台脚本的「配置」，开启「使用此处的 NAS 连接」，填写 NAS 主机、端口和推送令牌，再保存。直连默认部署使用端口 `14001`，HTTPS 默认端口可留空。接收路径默认分别为 `/api/x/direct` 和 `/api/xhs/links`。 [脚本猫配置说明](https://docs.scriptcat.org/docs/dev/config/)
    - **Tampermonkey**：从扩展图标打开「管理面板」，在全局「设置 → 通用」将配置模式设为「高级」。首次安装先在平台工作台保存一次采集设置，让扩展建立该脚本的存储，再刷新管理面板。点击工作台脚本名称并进入「存储」。在现有 JSON 对象的顶层合并以下键，保留已有条目，点击「保存」。键名中的点是键名的一部分，`nas.enabled` 使用布尔值。小红书将示例的 `nas.path` 改为 `/api/xhs/links`。 [Tampermonkey 存储说明](https://www.tampermonkey.net/faq.php?q=Q400)
 
@@ -86,7 +84,7 @@ Web 界面划分为八个功能页，默认要求控制台密码登录：
      }
      ```
 
-3. 重载平台页面，在工作台中测试推送连通性。若扩展首次询问跨域访问权限，核对目标并仅允许自己的 NAS 主机。采集和调度选项仍在工作台里保存。扩展连接开关关闭时，脚本会沿用原有连接和令牌。
+3. 重载平台页面，在工作台顶栏选择「设置」，测试推送连通性。若扩展首次询问跨域访问权限，核对目标并仅允许自己的 NAS 主机。采集和调度选项仍在工作台里保存。扩展连接开关关闭时，脚本会沿用原有连接和令牌。
 
 ---
 
@@ -151,17 +149,14 @@ node -c tools/userscripts/xhs-nas-bg.user.js
 node --test tests/test_xhs_userscript.cjs tests/test_x_userscript.cjs
 node --experimental-strip-types --test tests/test_task_outcome.mjs
 
-# 4. 前端构建校验
-cd frontend && npm ci && npm run build
+# 4. 前端构建和共享设计资源校验
+npm ci --prefix frontend
+npm run build --prefix frontend
+python tools/ui/generate_styles.py --check
 
-# 5. 可选：安装 Node playwright 与 chromium 后运行浏览器冒烟测试
-node tests/xhs_browser_smoke.cjs
-node tests/userscript_connection_smoke.cjs
-```
-
-# 4. 前端构建校验
-cd frontend && npm ci && npm run build
-
-# 5. 可选：安装 Node playwright 与 chromium 后运行浏览器冒烟测试
-node tests/xhs_browser_smoke.cjs
+# 5. 控制台、工作台及扩展配置的 Chromium 回归
+npm ci --prefix tests
+npm exec --prefix tests -- playwright install chromium
+UI_AXE=1 UI_SCREENSHOTS=/tmp/nas-ui-screenshots npm run test:ui --prefix tests
+npm run test:workbenches --prefix tests
 ```

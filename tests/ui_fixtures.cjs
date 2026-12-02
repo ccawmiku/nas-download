@@ -2,18 +2,19 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 
 const root = path.join(__dirname, '..');
+const dist = process.env.UI_CONSOLE_DIST || path.join(root, 'frontend/dist');
 const platforms = {telegram: 'Telegram', xhs: '小红书', x: 'X', pixiv: 'Pixiv', douyin: '抖音'};
 const now = Math.floor(Date.now() / 1000);
 const task = {id: 'task-demo', platform: 'pixiv', kind: 'sync', state: 'running', created: now, updated: now, progress: {}, result: {}};
 const failed = {...task, id: 'failed-1', source_id: '123456', platform: 'x', kind: 'links', state: 'failed', error: '模拟下载失败',
   metadata: {error: '媒体文件暂不可读', attempts: 3, url: 'https://example.test/' + 'long-segment-'.repeat(35)}};
 const assets = [{...task, id: 'a'.repeat(24), state: 'failed', reason: '模拟转码失败', source: '/test/movie.mp4', target: '/archive/movie.mp4'}, {
-  ...task, id: 'b'.repeat(24), platform: 'douyin', state: 'processing', source: '/test/clip.mp4', target: '/archive/clip.mp4', source_bytes: 70000000,
+  ...task, id: 'b'.repeat(24), platform: 'douyin', state: 'processing', source: '/test/clip.webm', target: '/archive/clip.mp4', source_bytes: 70000000,
 }];
 const records = Array.from({length: 30}, (_, index) => ({
   ...task, id: 'record-' + index, platform: index % 2 ? 'xhs' : 'pixiv', state: 'complete', source_id: 'media-' + index,
   metadata: {title: ['海岸线', '城市天际线', '远山暮色', '林间小径'][index % 4] + ' · ' + index, media_type: 'image'},
-  files: index === 0 ? ['/test/photo.jpg', '/test/clip.mp4'] : ['/test/photo.jpg'],
+  files: index === 0 ? ['/test/photo.jpg', '/test/clip.webm'] : index === 5 ? ['/test/clip.webm'] : ['/test/photo.jpg'],
 }));
 const push = {id: 'push-demo', platform: 'xhs', status: 'auth_error', source_mode: 'bg', created: now, account: 'fixture', message: '模拟 401 授权错误'};
 const overview = {
@@ -23,7 +24,7 @@ const overview = {
     latest: key === 'pixiv' ? task : null, last_success: now, next_run: now + 5400, max_minutes: 30})),
   recent: [task, {...task, id: 'task-2', platform: 'douyin'}, {...task, id: 'task-tg', platform: 'telegram', kind: 'links', state: 'queued'}, failed],
   updates: {checked_at: now, items: [{key: 'xhs', installed: '1.0', status: 'current'}, {key: 'gallery-dl', installed: '1.32', candidate: '1.33', status: 'review'}]},
-  browser_push: {x: {today_pushes: 3, today_success_count: 3, today_accepted: 12}, xhs: {today_error_count: 1, today_pushes: 1, last_push: push}},
+  browser_push: {x: {today_pushes: 3, today_success_count: 3, today_accepted: 12, last_push: {...push, platform: 'x', status: 'queued', accepted: 12, message: '模拟增量采集成功'}}, xhs: {today_error_count: 1, today_pushes: 1, last_push: push}},
 };
 const list = (items = [], total = items.length) => ({items, total, page: 1, limit: 30});
 const media = [
@@ -42,7 +43,7 @@ async function mountConsole(page) {
     if (!endpoint.startsWith('/api/')) {
       const file = endpoint === '/' ? 'index.html' : endpoint.slice(1);
       try {
-        return route.fulfill({contentType: mime[path.extname(file)], body: await fs.readFile(path.join(root, 'frontend/dist', file))});
+        return route.fulfill({contentType: mime[path.extname(file)], body: await fs.readFile(path.join(dist, file))});
       } catch (error) {
         if (error.code === 'ENOENT') return route.fulfill({status: 404});
         throw error;
@@ -65,16 +66,21 @@ async function mountConsole(page) {
       if (method === 'PATCH') state.settings[key] = payload.fields;
       response = {fields: state.settings[key] ?? {}, configured: false};
     } else if (endpoint === '/api/notifications') response = {enabled: payload?.enabled ?? false, configured: false};
-    else if (endpoint === '/api/browser-push/token') response = {token: 'fixture-only', header: 'X-NAS-Submit-Token'};
+    else if (endpoint === '/api/browser-push/token' || endpoint === '/api/browser-push/token/rotate') response = {token: 'fixture-only', header: 'X-NAS-Submit-Token'};
     else if (endpoint === '/api/browser-push/status') response = {summary: overview.browser_push, history: list([push]), x_baseline_count: 15};
     else if (endpoint === '/api/tasks' && method === 'GET') {
       if (state.scenario === 'failed') return route.fulfill({status: 503, json: {detail: '模拟下载服务异常'}});
       if (state.scenario === 'loading') await new Promise(resolve => setTimeout(resolve, 900));
       response = state.scenario === 'empty' ? list() : list(overview.recent, 36);
+    } else if (endpoint === '/api/tasks' && state.scenario === 'add-failed') {
+      return route.fulfill({status:422,json:{detail:'模拟链接提交失败'}});
     } else if (endpoint === '/api/assets') response = list(assets);
     else if (endpoint === '/api/records') response = list(records, 1003);
     else if (endpoint.includes('/thumb') || endpoint.endsWith('/file')) {
       const i = Number(endpoint.match(/media-(\d+)/)?.[1] || 0);
+      if (endpoint.endsWith('/file') && (i === 5 || url.searchParams.get('index') === '1')) {
+        return route.fulfill({contentType:'video/webm', body:await fs.readFile(path.join(root, 'tests/fixtures/ui-video.webm'))});
+      }
       const [sky, hills, ground] = media[i % media.length];
       return route.fulfill({contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="${i % 3 ? 280 : 360}" viewBox="0 0 480 280" preserveAspectRatio="xMidYMid slice"><rect width="480" height="280" fill="${sky}"/><circle cx="350" cy="95" r="28" fill="#fff7dd"/><path d="M0 225L112 70L222 196L316 111L480 205V280H0Z" fill="${hills}"/><path d="M0 243L101 181L248 238L385 177L480 211V280H0Z" fill="${ground}"/></svg>`});
     } else if (endpoint === '/api/errors' && method === 'GET') response = list([failed]);
