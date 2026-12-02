@@ -16,7 +16,7 @@
 
 ## 控制台功能总览
 
-Web 界面划分为八个功能页，支持可选控制台密码登录：
+Web 界面划分为八个功能页，默认要求控制台密码登录：
 
 - **总览**：查看各执行服务心跳、最近成功同步时间、任务数量、最近任务摘要，以及固定上游依赖的更新检测状态。
 - **浏览器推送**：查看并轮换浏览器推送授权 `X-NAS-Submit-Token`，统计 X / 小红书浏览器端推送记录与 X 基线库存量。
@@ -28,7 +28,7 @@ Web 界面划分为八个功能页，支持可选控制台密码登录：
   - 支持 **瀑布流 / 列表双视图切换**（默认瀑布流，偏好持久化在浏览器 `localStorage`）。
   - 图片自动请求服务端缓存接口 `GET /api/records/{platform}/{identifier}/thumb`（由 `Pillow` 生成 WEBP 缩略图并按文件 mtime/体积缓存于 `/state/core/thumbs`），视频使用 `<video preload="metadata">` 预览，多文件条目显示 `P` 角标。
 - **错误列表**：统一汇总五个平台尚未解决的下载失败项，支持按平台、链接或原因过滤及隐藏条目（隐藏仅移除列表显示，保留已下载文件与原始数据库记录）。
-- **平台与设置**：配置五平台凭证/保存目录、工作区开关、同步间隔（小时）、单次最大运行时长（分钟）、可选控制台登录密码以及 **Bark 静默告警**。
+- **平台与设置**：配置五平台凭证/保存目录、工作区开关、同步间隔（小时）、单次最大运行时长（分钟）、控制台登录密码以及 **Bark 静默告警**。
   - Bark 推送地址 `https://api.day.app/密钥/` 单独保存在核心状态目录的私有 `bark.json`（接口不回显、不入库）。每 5 分钟检查一次异常，故障持续超过 10 分钟才以 `passive` 级别发出摘要；滚动 24 小时最多 1 条、同类问题间隔至少 72 小时，内容仅包含平台/数量与服务或磁盘健康状态，不泄露标题、链接、路径或凭证。
 - **日志**：实时查看系统运行日志（默认展示最近配置行数，支持完整日志分页与导出）。
 
@@ -97,6 +97,8 @@ Web 界面划分为八个功能页，支持可选控制台密码登录：
 2. 参考 [.env.v4.example](.env.v4.example) 创建私有 `.env`（可先运行 `cp .env.v4.example .env`），设置 `INTERNAL_API_TOKEN`、`NAS_DOWNLOAD_ROOT`、`NAS_WORKSPACE_HOST`、`NAS_DOWNLOAD_PORT`、`NAS_DOWNLOAD_VERSION` 与 `NAS_SCHEDULER` 等变量。验证期间可用 `NAS_SCHEDULER=false` 暂停核心定时调度。
 3. 全新切换 v4 时以 root 执行一次 [scripts/prepare-v4.sh](scripts/prepare-v4.sh) 初始化 `v4/core`、`v4/execution` 与工作区目录；脚本要求已有 `platforms/`、`telegram/` 数据目录。旧版迁移前应准备状态目录并备份配置、会话和平台数据库，详见[迁移与回退](docs/V4_MIGRATION.md)。
 
+控制台默认要求密码登录，升级时继续使用已保存的密码。首次部署或此前未设置密码时，在私有 `.env` 中填入长度为 12–1024 个字符的 `NAS_CONSOLE_INITIAL_PASSWORD`。控制台首次启动保存密码摘要后，可移除此变量并重新创建控制台容器。只在可信内网或已有反向代理鉴权的部署中，可显式设置 `NAS_CONSOLE_AUTH_REQUIRED=false`，继续由控制台设置决定是否启用密码登录。
+
 ### 启动与源码重建
 - **拉取已发布 GHCR 镜像运行**：
   `compose.v4.yml` 默认拉取 `NAS_DOWNLOAD_VERSION=v4.0.14` 对应的五个 GHCR 镜像（推送 `v*` 标签会触发 [.github/workflows/ci.yml](.github/workflows/ci.yml) 构建并发布新标签镜像）：
@@ -157,4 +159,9 @@ node tests/xhs_browser_smoke.cjs
 node tests/userscript_connection_smoke.cjs
 ```
 
-Telegram 有单独的[运行与测试说明](services/telegram/README.md)。五个镜像的构建和导入检查见 [GitHub Actions](.github/workflows/ci.yml)。保留原版 Compose、`_integrated/` 和 `_src/`，用于旧版验证及部分引擎代码；上游来源见 [PROVENANCE.md](PROVENANCE.md)。
+# 4. 前端构建校验
+cd frontend && npm ci && npm run build
+
+# 5. 可选：安装 Node playwright 与 chromium 后运行浏览器冒烟测试
+node tests/xhs_browser_smoke.cjs
+```

@@ -2324,12 +2324,16 @@ function Settings({
           {preferences && tab === "general" ? (
             <>
               <Panel title="登录与访问">
-                <Switch
-                  label="启用密码登录"
-                  hint="默认关闭。设置密码后可开启单用户登录。"
-                  checked={preferences.auth_enabled}
-                  onChange={(v) => prefChange("auth_enabled", v)}
-                />
+                {preferences.auth_required ? (
+                  <p>部署配置要求密码登录。</p>
+                ) : (
+                  <Switch
+                    label="启用密码登录"
+                    hint="设置密码后可开启单用户登录。"
+                    checked={preferences.auth_enabled}
+                    onChange={(v) => prefChange("auth_enabled", v)}
+                  />
+                )}
                 <Field
                   spec={{
                     key: "password",
@@ -3199,6 +3203,16 @@ function App() {
         <p>{notice?.text || "正在连接控制台…"}</p>
       </div>
     );
+  if (auth.bootstrap_required)
+    return (
+      <div className="login-screen">
+        <div className="dialog">
+          <Logo />
+          <h1>初始化 NAS自动下载</h1>
+          <p>请在部署环境中设置 NAS_CONSOLE_INITIAL_PASSWORD 并重新创建控制台容器，然后刷新此页面。</p>
+        </div>
+      </div>
+    );
   if (!auth.authenticated)
     return (
       <div className="login-screen">
@@ -3217,7 +3231,7 @@ function App() {
         >
           <Logo />
           <h1>登录 NAS自动下载</h1>
-          <p>使用你在设置中保存的单用户密码。</p>
+          <p>使用控制台密码登录。</p>
           <input
             aria-label="登录密码"
             type="password"

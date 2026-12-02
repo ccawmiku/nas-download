@@ -37,6 +37,54 @@ def test_telegram_gateway_forwards_json_content_type(client, monkeypatch):
     assert response.status_code == 200 and response.json() == {'ok': True}
 
 
+def test_telegram_gateway_keeps_documents_as_downloads_and_video_seekable(client, monkeypatch):
+    import httpx
+
+    async_client = httpx.AsyncClient
+
+    def accept(request):
+        if request.url.path.startswith("/files/files/"):
+            assert request.url.path == "/files/files/notes #1.html"
+            return httpx.Response(
+                200,
+                stream=httpx.ByteStream(b"<p>Plain notes</p>"),
+                headers={
+                    "Content-Type": "text/html",
+                    "Content-Disposition": "attachment; filename*=utf-8''notes%20%231.html",
+                },
+            )
+        assert request.url.path == "/files/videos/clip.mp4"
+        assert request.headers["range"] == "bytes=0-3"
+        return httpx.Response(
+            206,
+            stream=httpx.ByteStream(b"ftyp"),
+            headers={
+                "Content-Type": "video/mp4",
+                "Content-Range": "bytes 0-3/10",
+                "Accept-Ranges": "bytes",
+            },
+        )
+
+    monkeypatch.setattr(
+        server.httpx, "AsyncClient",
+        lambda **kwargs: async_client(transport=httpx.MockTransport(accept), **kwargs),
+    )
+    document = client.get("/api/telegram/files/files/notes%20%231.html")
+    assert document.status_code == 200
+    assert document.headers["content-type"] == "application/octet-stream"
+    assert document.headers["content-disposition"] == "attachment; filename*=utf-8''notes%20%231.html"
+    assert document.headers["content-security-policy"] == "sandbox; default-src 'none'"
+    assert document.headers["cache-control"] == "private, no-store"
+    assert document.content == b"<p>Plain notes</p>"
+
+    video = client.get("/api/telegram/files/videos/clip.mp4", headers={"Range": "bytes=0-3"})
+    assert video.status_code == 206
+    assert video.headers["content-type"] == "video/mp4"
+    assert video.headers["content-range"] == "bytes 0-3/10"
+    assert video.headers["accept-ranges"] == "bytes"
+    assert video.content == b"ftyp"
+
+
 def test_xhs_legacy_schedule_migrates_can_be_saved_and_enqueues(client, tmp_path, monkeypatch):
     import asyncio
     from core import config, migrate
@@ -77,6 +125,8 @@ def test_console_standalone_starts_and_saves_threshold_without_worker_package(tm
         NAS_SCHEDULER="false",
         NAS_IMPORT_LEGACY="false",
         NAS_INITIALIZE_CONFIGS="true",
+        NAS_CONSOLE_AUTH_REQUIRED="false",
+        NAS_CONSOLE_INITIAL_PASSWORD="",
         INTERNAL_API_TOKEN="standalone-test",
         PYTHONPATH=str(isolated),
     )
@@ -233,6 +283,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "TOKEN", "private-test-key")
     monkeypatch.setenv("NAS_SCHEDULER", "false")
     monkeypatch.setenv("NAS_INITIALIZE_CONFIGS", "false")
+    monkeypatch.setenv("NAS_CONSOLE_AUTH_REQUIRED", "false")
+    monkeypatch.delenv("NAS_CONSOLE_INITIAL_PASSWORD", raising=False)
     monkeypatch.setenv("NAS_MEDIA_ROOTS", str(tmp_path))
     root = tmp_path / "workspace"
     root.mkdir()
@@ -278,9 +330,39 @@ def test_partial_download_cannot_be_completed_by_one_asset(client, tmp_path):
     assert value["state"] == "failed" and value["metadata"]["download_incomplete"]
 
 
-def test_password_is_opt_in_and_bad_settings_cannot_set_password(client):
+def test_console_requires_deployment_password_by_default(client, monkeypatch):
+    monkeypatch.delenv("NAS_CONSOLE_AUTH_REQUIRED")
+    assert client.get("/healthz").status_code == 200
+    assert client.get("/api/auth/status").json() == {
+        "enabled": True,
+        "authenticated": False,
+        "bootstrap_required": True,
+    }
+    for path in ("/api/settings", "/api/records", "/api/browser-push/token"):
+        assert client.get(path).status_code == 401
+    assert client.patch("/api/settings", json={"password": "not-a-real-password"}).status_code == 401
+    assert not server.store.get("password")
+
+    monkeypatch.setenv("NAS_CONSOLE_INITIAL_PASSWORD", "fixture-bootstrap-password")
+    with TestClient(server.app) as restarted:
+        assert not restarted.get("/api/auth/status").json()["bootstrap_required"]
+        assert restarted.post(
+            "/api/auth/login", json={"password": "fixture-bootstrap-password"}
+        ).status_code == 200
+        assert restarted.get("/api/settings").json()["auth_required"] is True
+        assert restarted.patch("/api/settings", json={"auth_enabled": False}).status_code == 422
+        assert restarted.patch("/api/settings", json={"auth_enabled": True}).status_code == 200
+
+    saved_password = server.store.get("password")
+    monkeypatch.setenv("NAS_CONSOLE_INITIAL_PASSWORD", "different-bootstrap-password")
+    with TestClient(server.app):
+        assert server.store.get("password") == saved_password
+
+
+def test_password_is_opt_in_when_deployment_does_not_require_it(client):
     assert client.get("/api/auth/status").json()["authenticated"]
     assert client.patch("/api/settings", json={"auth_enabled": True}).status_code == 422
+    assert client.patch("/api/settings", json={"password": "x" * 1025}).status_code == 422
     assert (
         client.patch(
             "/api/settings", json={"password": "secret", "log_preview_lines": 2}

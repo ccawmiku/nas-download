@@ -27,12 +27,58 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "TOKEN", "test-key")
     monkeypatch.setenv("NAS_SCHEDULER", "false")
     monkeypatch.setenv("NAS_INITIALIZE_CONFIGS", "false")
+    monkeypatch.setenv("NAS_CONSOLE_AUTH_REQUIRED", "false")
+    monkeypatch.delenv("NAS_CONSOLE_INITIAL_PASSWORD", raising=False)
     monkeypatch.setenv("NAS_MEDIA_ROOTS", str(tmp_path))
     monkeypatch.setitem(server.CONFIG_PATHS, "x", tmp_path / "x-config.json")
     monkeypatch.setitem(server.CONFIG_PATHS, "xhs", tmp_path / "xhs-config.json")
     server.store.set("preferences", {**DEFAULTS, "workspace_root": str(tmp_path)})
     with TestClient(server.app) as c:
         yield c
+
+
+def test_record_and_workspace_files_download_documents_and_keep_media_inline(client, tmp_path):
+    document = tmp_path / "notes.html"
+    document.write_bytes(b"<p>Plain notes</p>")
+    image = tmp_path / "preview.png"
+    image.write_bytes(_TINY_PNG)
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"ftypmp42")
+    server.record({
+        "platform": "telegram",
+        "source_id": "demo",
+        "state": "complete",
+        "files": [str(document), str(image), str(video)],
+    })
+    intake = client.post(
+        "/internal/intake",
+        headers={"X-NAS-Download-Token": "test-key"},
+        json={
+            "platform": "telegram",
+            "source": str(document),
+            "target": str(tmp_path / "archive" / document.name),
+        },
+    )
+    assert intake.status_code == 200
+    record_url = "/api/records/telegram/demo/file"
+    for url in (record_url, f"/api/assets/{intake.json()['id']}/file"):
+        received = client.get(url)
+        assert received.status_code == 200
+        assert received.headers["content-type"] == "application/octet-stream"
+        assert received.headers["content-disposition"] == 'attachment; filename="notes.html"'
+        assert received.headers["content-security-policy"] == "sandbox; default-src 'none'"
+        assert received.headers["x-content-type-options"] == "nosniff"
+        assert received.headers["cache-control"] == "private, no-store"
+        assert received.content == document.read_bytes()
+
+    preview = client.get(record_url, params={"index": 1})
+    assert preview.status_code == 200
+    assert preview.headers["content-type"] == "image/png"
+    assert "content-disposition" not in preview.headers
+    partial = client.get(record_url, params={"index": 2}, headers={"Range": "bytes=0-3"})
+    assert partial.status_code == 206
+    assert partial.headers["content-type"] == "video/mp4"
+    assert partial.content == b"ftyp"
 
 
 def test_record_thumb_caches_webp_rejects_video_and_blocks_traversal(client, tmp_path, monkeypatch):
@@ -69,6 +115,7 @@ def test_record_thumb_caches_webp_rejects_video_and_blocks_traversal(client, tmp
     resp1 = client.get(f"/api/records/xhs/{NOTE_A}/thumb?index=0&w=320")
     assert resp1.status_code == 200
     assert resp1.content
+    assert resp1.headers["cache-control"] == "private, no-store"
 
     thumbs = list((tmp_path / "thumbs").glob("*.webp"))
     # If Pillow is available, WEBP cache file is created and reused on second hit
@@ -77,6 +124,7 @@ def test_record_thumb_caches_webp_rejects_video_and_blocks_traversal(client, tmp
         mtime_before = thumbs[0].stat().st_mtime_ns
         resp2 = client.get(f"/api/records/xhs/{NOTE_A}/thumb?index=0&w=320")
         assert resp2.status_code == 200
+        assert resp2.headers["cache-control"] == "private, no-store"
         assert thumbs[0].stat().st_mtime_ns == mtime_before
 
     vid_resp = client.get(f"/api/records/xhs/{NOTE_A}/thumb?index=1")

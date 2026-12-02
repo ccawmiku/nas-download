@@ -19,6 +19,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(server, 'TOKEN', 'test-key')
     monkeypatch.setenv('NAS_SCHEDULER', 'false')
     monkeypatch.setenv('NAS_INITIALIZE_CONFIGS', 'false')
+    monkeypatch.setenv('NAS_CONSOLE_AUTH_REQUIRED', 'false')
+    monkeypatch.delenv('NAS_CONSOLE_INITIAL_PASSWORD', raising=False)
     monkeypatch.setenv('NAS_MEDIA_ROOTS', str(tmp_path))
     server.store.set('preferences', {**DEFAULTS, 'workspace_root': str(tmp_path)})
     with TestClient(server.app) as client:
