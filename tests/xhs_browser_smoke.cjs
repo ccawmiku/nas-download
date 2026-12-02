@@ -12,13 +12,20 @@ const ids = ['aaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccc
     ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? {executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH} : {}),
   });
   try {
-    const page = await browser.newPage();
-    await page.route('https://www.xiaohongshu.com/**', route => route.fulfill({
-      contentType: 'text/html; charset=utf-8',
-      body: '<div class="reds-tab-item">笔记</div><div class="reds-tab-item">收藏</div><div class="reds-tab-item">点赞</div>',
-    }));
+    const page = await browser.newPage({offline: true, serviceWorkers: 'block'});
+    await page.route('**/*', route => new URL(route.request().url()).hostname === 'www.xiaohongshu.com'
+      ? route.fulfill({
+        contentType: 'text/html; charset=utf-8',
+        body: '<div class="reds-tab-item">笔记</div><div class="reds-tab-item">收藏</div><div class="reds-tab-item">点赞</div>',
+      })
+      : route.abort());
     await page.addInitScript(({script, ids}) => {
-      window.GM_getValue = (key, fallback) => JSON.parse(localStorage.getItem(key) || 'null') ?? fallback;
+      const connection = {
+        'nas.enabled': true,
+        'nas.host': 'https://nas.test',
+        'nas.token': 'fixture-push-token',
+      };
+      window.GM_getValue = (key, fallback) => connection[key] ?? JSON.parse(localStorage.getItem(key) || 'null') ?? fallback;
       window.GM_setValue = (key, value) => localStorage.setItem(key, JSON.stringify(value));
       window.GM_registerMenuCommand = () => {};
       window.unsafeWindow = window;
@@ -26,7 +33,12 @@ const ids = ['aaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccc
       window.checked = [];
       window.states = {[ids[0]]: 'archived', [ids[1]]: 'missing', [ids[2]]: 'pending'};
       window.GM_xmlhttpRequest = options => {
-        const endpoint = new URL(options.url).pathname;
+        const url = new URL(options.url);
+        if (url.origin !== 'https://nas.test' || options.headers['X-NAS-Submit-Token'] !== connection['nas.token']) {
+          options.onload({status: 401, responseText: '{}'});
+          return;
+        }
+        const endpoint = url.pathname;
         const payload = JSON.parse(options.data || '{}');
         let response;
         if (endpoint === '/api/xhs/reconcile') {
@@ -54,7 +66,7 @@ const ids = ['aaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccc
     const ui = page.locator('#nas-xhs-workbench');
     await ui.locator('.launch').click();
     await ui.locator('#scan').click();
-    await ui.locator('#count').getByText('已加载 3 · 待下载 1').waitFor();
+    await ui.locator('#count').getByText('已加载 3 · 待提交 1').waitFor();
     assert.equal(await ui.getByText('设为截止').count(), 0);
     await ui.locator('#send-batch').click();
     await ui.locator('#status').getByText(/新入队 1 个/).waitFor();

@@ -1937,6 +1937,8 @@ def asset_file(identifier: str):
 
 @app.post("/api/assets/{identifier}/{action}")
 def asset_action(identifier: str, action: str):
+    if not ASSET_ID.fullmatch(identifier):
+        raise HTTPException(404)
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM assets WHERE id=?", (identifier,)).fetchone()
