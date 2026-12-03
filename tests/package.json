@@ -1,0 +1,12 @@
+{
+  "name": "nas-download-browser-tests",
+  "private": true,
+  "scripts": {
+    "test:ui": "node ui_browser.cjs",
+    "test:workbenches": "node userscript_connection_smoke.cjs && node x_browser_smoke.cjs && node xhs_browser_smoke.cjs"
+  },
+  "devDependencies": {
+    "axe-core": "4.14.1",
+    "playwright": "1.65.2"
+  }
+}

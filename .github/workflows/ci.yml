@@ -23,11 +23,21 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: |
+            frontend/package-lock.json
+            tests/package-lock.json
       - run: node --test tests/test_xhs_userscript.cjs tests/test_x_userscript.cjs
       - run: node --experimental-strip-types --test tests/test_task_outcome.mjs
       - run: npm ci && npm run build && npm audit --audit-level=high
         working-directory: frontend
+      - run: python tools/ui/generate_styles.py --check
+      - run: npm ci --prefix tests
+      - name: Verify console in Chromium
+        run: npm --prefix tests run test:ui
+        env:
+          UI_AXE: '1'
+          UI_SCREENSHOTS: ${{ runner.temp }}/nas-ui-screenshots
+      - run: npm --prefix tests run test:workbenches
   verify-telegram:
     runs-on: ubuntu-latest
     steps:

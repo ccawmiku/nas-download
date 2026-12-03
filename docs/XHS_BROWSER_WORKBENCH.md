@@ -4,7 +4,7 @@
 
 ## 点赞与收藏增量同步
 
-1. 登录小红书，打开账号主页，在「NAS 工作台」选择点赞或收藏。
+1. 登录小红书，打开账号主页，在「小红书 · NAS 工作台」打开「批量」，选择点赞或收藏。
 2. 点击「读取已加载」核对当前列表，或者用「自动加载」继续读取后续页面。
 3. 工作台将作品 ID 分批发给 NAS 核对，并为各作品显示归档和处理状态。
 4. 点击「发送待下载作品」。工作台发送缺失作品的完整链接，保留 `xsec_token`。NAS 再按 ID 检查一次并原子入队，点赞、收藏和手动提交共用下载记录。
@@ -22,7 +22,7 @@
 
 - 打开作品后点击「使用当前作品」再发送，或粘贴带签名参数的完整作品链接。
 - 列表中每张卡片也可「单独发送」，由 NAS 按作品 ID 检查是否需要下载。
-- Docker 控制台 → 小红书 → 归档与命名 → 单个作品保存目录，对应配置键 `single_work_path`。
+- 控制台 → 平台配置 → 小红书 → 归档与命名 → 单个作品保存目录，对应配置键 `single_work_path`。
 - 留空默认使用上游 `work_path` 下的 `single`（例如 `/xhs/single`）；上游的作品子目录和文件命名规则继续生效。
 - 自定义值必须是容器内绝对路径。使用现有 `/xhs` 挂载内的路径无需修改 Compose；如选择挂载外的新路径，必须将其同样挂载到 xhs 和 media 服务，且加入控制台可浏览的媒体根目录。
 - 单个发送同样按作品 ID 查重。尚未归档且没有在处理的作品可以按单个任务入队。
@@ -44,6 +44,6 @@ python -m pytest tests/test_v4.py -q
 cd frontend && npm ci && npm run build
 ```
 
-可选浏览器回归：安装 Node 的 `playwright` 包并执行 `npx playwright install chromium` 后运行 `node tests/xhs_browser_smoke.cjs`；非默认浏览器路径可用 `PLAYWRIGHT_EXECUTABLE_PATH` 指定。
+浏览器回归使用仓库根目录的 `npm ci --prefix tests`、`npm exec --prefix tests -- playwright install chromium` 和 `npm run test:workbenches --prefix tests`。使用系统浏览器时可设置 `PLAYWRIGHT_EXECUTABLE_PATH`。
 
 浏览器验证使用模拟页面状态和 NAS 响应，覆盖按 ID 核对、只发送缺失作品、保留签名、分类路由、单个作品类型和后台回执。真实小红书页面依赖其 DOM 标签和 `__INITIAL_STATE__` 结构；平台改版或不可见的点赞/收藏列表会显示读取错误，需在登录页面实测。

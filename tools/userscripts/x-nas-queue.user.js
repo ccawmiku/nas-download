@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X · NAS 下载工作台
 // @namespace    https://yaemiko.lol/nas-download
-// @version      1.3.2
+// @version      1.3.3
 // @description  拦截 X GraphQL 响应直接提取无水印原图与最高码率 MP4 直链，按推文/引用双重归档（方案 A），支持服务端 tweet_id 状态对账、连续已归档早停、流式推送、失败列表同步/自动重推与每日后台回执
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -1622,51 +1622,280 @@ nas:
     }
 
     // 前台工作台 UI
-    document.querySelectorAll('#nas-x-workbench').forEach((n) => n.remove());
+    if (document.getElementById("nas-x-workbench")) return;
     const host = document.createElement('div');
     host.id = 'nas-x-workbench';
     const shadow = host.attachShadow({ mode: 'open' });
     shadow.innerHTML = `<style>
-:host{all:initial;font:13.5px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC",sans-serif;color:#111827}
-*{box-sizing:border-box}button,input{font:inherit}
-button{cursor:pointer;border:1px solid #d8dee9;background:#fff;color:#334155;border-radius:10px;padding:8px 12px;transition:all .15s;font-weight:500}
-button:hover:not(:disabled){background:#f8fafc;border-color:#cbd5e1}button:disabled{opacity:.45;cursor:not-allowed}
-button.primary{background:#111827;color:#fff;border-color:#111827}button.primary:hover:not(:disabled){background:#1f2937}
-button.accent{background:#4f46e5;color:#fff;border-color:#4f46e5}button.accent:hover:not(:disabled){background:#4338ca}
-button.quiet{border:0;background:transparent;color:#64748b;padding:4px 8px}
-input{width:100%;border:1px solid #d8dee9;border-radius:9px;padding:8px 10px;background:#fff;color:#0f172a;min-width:0}
-input:focus,button:focus-visible{outline:2px solid #6366f1;outline-offset:2px}
-.launch{position:fixed;right:20px;bottom:22px;z-index:2147483646;background:#111827;color:#fff;border:1px solid #334155;box-shadow:0 8px 28px rgba(15,23,42,.28);border-radius:16px;padding:11px 16px;font-weight:600;display:flex;align-items:center;gap:8px}
-.panel{position:fixed;right:20px;bottom:76px;width:440px;max-width:calc(100vw - 24px);max-height:calc(100vh - 96px);z-index:2147483646;border:1px solid #e2e8f0;border-radius:20px;background:#f8fafc;box-shadow:0 24px 72px rgba(15,23,42,.22);overflow:auto}
-.hidden{display:none!important}
-header{padding:18px 20px;display:flex;align-items:center;justify-content:space-between;background:#fff;border-bottom:1px solid #e2e8f0;position:sticky;top:0;z-index:2}
-.brand{font-size:10px;letter-spacing:1.6px;color:#4f46e5;font-weight:750;text-transform:uppercase}
-h2{margin:2px 0 0;font-size:17px;font-weight:700}
-small,.muted{color:#64748b;font-size:12px}
-.body{padding:14px;display:grid;gap:12px}
-.box{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px;display:grid;gap:10px}
-.row{display:flex;gap:8px;align-items:center}.spread{justify-content:space-between}.grow{flex:1;min-width:0}
-.cut{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px;font-size:12px}
-.list{max-height:280px;overflow:auto;display:grid;gap:8px}
-.item{border:1px solid #eef2f6;border-radius:10px;padding:10px;display:grid;gap:5px;background:#fff}
-.badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:#eef2ff;color:#4338ca}
-.badge.ok{background:#ecfdf5;color:#047857}.badge.warn{background:#fef3c7;color:#b45309}
-#status{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px 12px;border-radius:10px;background:#eef2ff;color:#312e81;font-size:12px;line-height:1.5}
-#status.error{background:#fef2f2;color:#b91c1c}
-label.field{display:grid;gap:4px;font-size:12px;color:#475569;font-weight:500}
-details summary{cursor:pointer;font-weight:600;color:#334155;font-size:13px}
+/* BEGIN GENERATED WORKBENCH STYLES */
+:host {
+  color-scheme: light dark;
+  --ui-font: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --ui-mono: "SFMono-Regular", Consolas, ui-monospace, monospace;
+  --ui-text: 0.875rem;
+  --ui-caption: 0.75rem;
+  --ui-space-1: 4px;
+  --ui-space-2: 8px;
+  --ui-space-3: 12px;
+  --ui-space-4: 16px;
+  --ui-control: 36px;
+  --ui-icon: 17px;
+  --ui-radius: 6px;
+  --ui-panel-radius: 9px;
+  --ui-duration: 140ms;
+  --ui-canvas: #f4f6f2;
+  --ui-surface: #ffffff;
+  --ui-subtle: #edf1ec;
+  --ui-text-color: #1b2826;
+  --ui-muted: #4f625b;
+  --ui-border: #d5ded7;
+  --ui-control-border: #87988f;
+  --ui-accent: #006b5d;
+  --ui-accent-fill: #086459;
+  --ui-accent-hover: #075349;
+  --ui-on-accent: #ffffff;
+  --ui-accent-soft: #deefe8;
+  --ui-danger: #a12233;
+  --ui-danger-soft: #fcecef;
+  --ui-success: #196744;
+  --ui-success-soft: #e6f4e9;
+  --ui-warning: #835007;
+  --ui-warning-soft: #fff1d7;
+  --ui-info: #285e95;
+  --ui-info-soft: #e9f2fa;
+  --ui-focus: #007e70;
+  --ui-overlay: #111d1bb0;
+  --ui-shadow: 0 12px 40px #172e2729;
+}
+
+@media (prefers-color-scheme: dark) {
+  :host {
+    color-scheme: dark;
+    --ui-canvas: #121917;
+    --ui-surface: #1b2522;
+    --ui-subtle: #25322d;
+    --ui-text-color: #edf5f0;
+    --ui-muted: #b1c2b9;
+    --ui-border: #384940;
+    --ui-control-border: #74877d;
+    --ui-accent: #78dac5;
+    --ui-accent-fill: #86decb;
+    --ui-accent-hover: #a7e9dc;
+    --ui-on-accent: #102d24;
+    --ui-accent-soft: #203b33;
+    --ui-danger: #ffabb5;
+    --ui-danger-soft: #462830;
+    --ui-success: #92dbaf;
+    --ui-success-soft: #243e31;
+    --ui-warning: #f2cf88;
+    --ui-warning-soft: #423823;
+    --ui-info: #a7cef7;
+    --ui-info-soft: #24364a;
+    --ui-focus: #91e8d4;
+    --ui-overlay: #020b09bd;
+    --ui-shadow: 0 12px 40px #0007;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :host { --ui-duration: 0ms; }
+}
+
+:host {
+  all: initial;
+  display: block !important;
+  position: static !important;
+  transform: none !important;
+  font: var(--ui-text)/1.5 var(--ui-font);
+  color: var(--ui-text-color);
+  --workbench-edge: clamp(10px, 2vw, 24px);
+  --workbench-launch-height: 42px;
+}
+*, *::before, *::after { box-sizing: border-box; }
+button, input, select { font: inherit; margin: 0; }
+button {
+  cursor: pointer;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface);
+  color: var(--ui-text-color);
+  border-radius: var(--ui-radius);
+  min-height: var(--ui-control);
+  padding: 5px 9px;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  font-weight: 590;
+  transition: background-color var(--ui-duration);
+}
+button:hover:not(:disabled) { background: var(--ui-subtle); border-color: var(--ui-control-border); }
+button:disabled { opacity: .52; cursor: not-allowed; }
+button.primary, button.accent, button.launch {
+  color: var(--ui-on-accent);
+  background: var(--ui-accent-fill);
+  border-color: var(--ui-accent-fill);
+}
+button.primary:hover:not(:disabled), button.accent:hover:not(:disabled), button.launch:hover:not(:disabled) {
+  background: var(--ui-accent-hover);
+}
+button.quiet { background: transparent; color: var(--ui-accent); border-color: transparent; }
+input, select {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--ui-control-border);
+  border-radius: var(--ui-radius);
+  background: var(--ui-surface);
+  color: var(--ui-text-color);
+  padding: 6px 8px;
+  accent-color: var(--ui-accent);
+}
+input[type="checkbox"] { width: 16px; min-height: 16px; flex: none; }
+:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+
+.launch, .panel { position: fixed; z-index: 2147483646; }
+:host(#nas-x-workbench) :is(.launch, .panel) { inset-inline-end: var(--workbench-edge); }
+:host(#nas-xhs-workbench) :is(.launch, .panel) { inset-inline-start: var(--workbench-edge); }
+button.launch {
+  inset-block-end: max(var(--workbench-edge), env(safe-area-inset-bottom));
+  block-size: var(--workbench-launch-height);
+  padding-inline: 12px;
+  box-shadow: var(--ui-shadow);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.launch.pill-done { background: var(--ui-success); color: var(--ui-surface); }
+.panel {
+  inset-block-end: calc(max(var(--workbench-edge), env(safe-area-inset-bottom)) + var(--workbench-launch-height) + 8px);
+  width: min(470px, calc(100vw - 2 * var(--workbench-edge)));
+  max-height: calc(100vh - 2 * var(--workbench-edge) - 56px);
+  max-height: calc(100dvh - 2 * var(--workbench-edge) - 56px);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-panel-radius);
+  background: var(--ui-canvas);
+  box-shadow: var(--ui-shadow);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block-start: 150px;
+  container-type: inline-size;
+}
+.hidden { display: none !important; }
+header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  border-block-end: 1px solid var(--ui-border);
+  background: var(--ui-surface);
+}
+.header-main { padding: 10px 12px 5px; }
+.brand { color: var(--ui-accent); font-size: var(--ui-caption); font-weight: 750; }
+h2, h3, p { margin: 0; }
+h2 { font-size: 1rem; }
+h3 { font-size: var(--ui-text); }
+small, .muted { color: var(--ui-muted); font-size: var(--ui-caption); }
+.section-links { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px 8px; }
+.section-links button { min-height: 28px; padding-inline: 8px; }
+.body { padding: var(--ui-space-2); display: grid; gap: var(--ui-space-2); }
+.box {
+  display: grid;
+  min-width: 0;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-3);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-panel-radius);
+  overflow-wrap: anywhere;
+}
+.row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.spread { justify-content: space-between; }
+.grow { flex: 1 1 auto; min-width: 0; }
+.row > input.grow { flex-basis: 120px; }
+.row > label.grow { flex: 1 1 100px; }
+.tabs { display: flex; gap: 4px; padding: 3px; border-radius: var(--ui-radius); background: var(--ui-subtle); }
+.tabs button { flex: 1; }
+.tabs button.active {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  border-color: var(--ui-accent);
+}
+.cut, .err-prog {
+  background: var(--ui-subtle);
+  border-radius: var(--ui-radius);
+  padding: 7px 8px;
+  color: var(--ui-muted);
+  font-size: var(--ui-caption);
+}
+.err-prog { background: var(--ui-warning-soft); color: var(--ui-warning); }
+.err-prog.done { background: var(--ui-success-soft); color: var(--ui-success); }
+.err-prog.idle { background: var(--ui-subtle); color: var(--ui-muted); }
+.list { max-height: 280px; overflow: auto; }
+.list:empty { display: none; }
+.item, .note { border-block-start: 1px solid var(--ui-border); padding-block: 8px; }
+.item { display: grid; gap: 4px; }
+.note { display: flex; align-items: center; gap: 7px; }
+.cover { width: 44px; aspect-ratio: 4 / 5; object-fit: cover; border-radius: var(--ui-radius); background: var(--ui-subtle); }
+.title { font-size: var(--ui-text); overflow-wrap: anywhere; }
+.actions { display: flex; gap: 6px; flex-wrap: wrap; margin-block-start: 4px; }
+.badge, .err-badge, .tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--ui-radius);
+  font-size: var(--ui-caption);
+  font-weight: 650;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.badge.ok, .err-badge.ready { background: var(--ui-success-soft); color: var(--ui-success); }
+.badge.warn, .err-badge.wait { background: var(--ui-warning-soft); color: var(--ui-warning); }
+.err-badge.pending { background: var(--ui-info-soft); color: var(--ui-info); }
+#status {
+  max-height: 5.6em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 6px 9px;
+  margin: 4px 8px 8px;
+  background: var(--ui-subtle);
+  color: var(--ui-muted);
+  border-radius: var(--ui-radius);
+  font-size: var(--ui-caption);
+}
+#status.error { background: var(--ui-danger-soft); color: var(--ui-danger); }
+label.field, details label { display: grid; gap: 4px; color: var(--ui-muted); font-size: var(--ui-caption); }
+details > :not(summary) { margin-block-start: 9px; }
+label.inline { display: flex; align-items: start; gap: 6px; }
+summary { cursor: pointer; color: var(--ui-accent); font-weight: 650; }
+progress { width: calc(100% - 16px); margin: 0 8px 6px; height: 5px; accent-color: var(--ui-accent); }
+a { color: var(--ui-accent); text-underline-offset: 2px; }
+
+@container (max-width: 360px) {
+  .row > label.grow { flex-basis: min(120px, 100%); }
+  .header-main { padding-inline: 10px; }
+}
+
+.panel, button.launch { font-family: var(--ui-font); direction: ltr; }
+.panel :is(h2, h3) { overflow-wrap: anywhere; }
+@media (max-height: 480px) {
+  .panel header { position: relative; }
+}
+/* END GENERATED WORKBENCH STYLES */
 </style>
-<button class="launch">𝕏 NAS 工作台 <span id="pill" class="badge">0</span></button>
-<section class="panel hidden" aria-label="X NAS 下载工作台">
-<header><div><div class="brand">X / DIRECT CDN · QUOTE 方案 A</div><h2>X 浏览器直推工作台</h2><small id="page-hint">无需 Cookie · 外贴与引用双重归档</small></div><button class="quiet" id="close">✕</button></header>
+<button class="launch" aria-expanded="false" aria-controls="workbench-panel">X · NAS 工作台 <span id="pill" class="badge">0</span></button>
+<section class="panel hidden" id="workbench-panel" aria-labelledby="workbench-title">
+<header>
+  <div class="row spread header-main">
+    <div><div class="brand">NAS Download</div><h2 id="workbench-title">X浏览器工作台</h2><small id="page-hint"></small></div>
+    <button class="quiet" id="close" aria-label="关闭工作台">关闭</button>
+  </div>
+  <nav class="section-links" aria-label="工作台分区"><button class="quiet" data-section="collect">增量采集</button><button class="quiet" data-section="capture">已捕获</button><button class="quiet" data-section="failures">失败恢复</button><button class="quiet" data-section="configuration">设置</button></nav>
+  <div id="status" role="status">就绪：打开点赞页 (/i/history/likes) 或推文详情页即可自动捕获高清直链。</div>
+</header>
 <div class="body">
-  <div class="box">
-    <div class="row spread"><strong>增量采集 · 点赞与详情直链</strong><small id="acct-label"></small></div>
+  <section class="box" id="collect" tabindex="-1">
+    <div class="row spread"><h3>增量采集</h3><small id="acct-label"></small></div>
     <div class="cut" id="anchor-box"></div>
     <div class="cut">
       <div class="row spread"><span>手动截止推文（不包含）</span><button class="quiet" id="clear-cutoff">清除</button></div>
       <div id="cutoff-label" class="muted" style="margin:4px 0 6px"></div>
-      <div class="row"><input id="cutoff-input" class="grow" placeholder="粘贴 /status/推文ID 作为截止边界"><button id="save-cutoff">保存截止</button></div>
+      <div class="row"><input id="cutoff-input" aria-label="手动截止推文链接或 ID" class="grow" placeholder="粘贴 /status/推文ID 作为截止边界"><button id="save-cutoff">保存截止</button></div>
     </div>
     <div class="row">
       <button id="scroll-load" class="grow">自动向下加载</button>
@@ -1680,19 +1909,19 @@ details summary{cursor:pointer;font-weight:600;color:#334155;font-size:13px}
     <div class="row">
       <button id="bg-run-now" class="grow">测试后台静默运行（忽略今日锁）</button>
     </div>
-  </div>
-  <div class="box">
-    <div class="row spread"><strong>当前页面已捕获推文</strong><small id="list-summary"></small></div>
+  </section>
+  <section class="box" id="capture" tabindex="-1">
+    <div class="row spread"><h3>已捕获推文</h3><small id="list-summary"></small></div>
     <div id="tweet-list" class="list"></div>
-  </div>
-  <div class="box">
-    <div class="row spread"><strong>NAS 失败重试（详情直抓）</strong><button id="sync-x-errors" class="quiet">同步 NAS 错误列表</button></div>
+  </section>
+  <section class="box" id="failures" tabindex="-1">
+    <div class="row spread"><h3>失败恢复</h3><button id="sync-x-errors" class="quiet">同步 NAS 错误列表</button></div>
     <label class="row muted"><input id="cfg-auto-retry-error" type="checkbox" style="width:auto">打开失败推文页时自动直推 NAS</label>
     <div class="muted" id="x-error-summary"></div>
     <div id="x-error-list" class="list"></div>
-  </div>
-  <div id="status" role="status">就绪：打开点赞页 (/i/history/likes) 或推文详情页即可自动捕获高清直链。</div>
-  <details class="box">
+  </section>
+
+  <details class="box" id="configuration">
     <summary>采集与每日后台设置</summary>
     <p class="muted">请在脚本管理器的扩展面板配置 NAS 连接与推送令牌。</p>
     <div class="row">
@@ -1858,12 +2087,33 @@ details summary{cursor:pointer;font-weight:600;color:#334155;font-size:13px}
       $('#cfg-auto-retry-error').checked = cfg.autoRetryErrorDetail !== false;
     };
 
+    const setPanelOpen = (open) => {
+      $('.panel').classList.toggle('hidden', !open);
+      $('.launch').setAttribute('aria-expanded', String(open));
+      (open ? $('#close') : $('.launch')).focus();
+    };
+    $('.panel').addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        event.preventDefault();
+        event.stopPropagation();
+        setPanelOpen(false);
+      }
+    });
+    shadow.querySelectorAll('[data-section]').forEach(button => {
+      button.onclick = () => {
+        const target = $('#' + button.dataset.section);
+        if (target.matches('details')) target.open = true;
+        (target.querySelector('summary') || target).focus({ preventScroll: true });
+        $('.panel').scrollTop += target.getBoundingClientRect().top -
+          $('.panel header').getBoundingClientRect().bottom - 8;
+      };
+    });
     $('.launch').onclick = () => {
-      $('.panel').classList.toggle('hidden');
+      setPanelOpen($('.panel').classList.contains('hidden'));
       hydrateSettingsForm();
       refreshView();
     };
-    $('#close').onclick = () => $('.panel').classList.add('hidden');
+    $('#close').onclick = () => setPanelOpen(false);
     $('#save-cutoff').onclick = async () => {
       const id = tweetIdFromUrl($('#cutoff-input').value.trim());
       if (!id) return setStatus('请输入有效的 X 推文链接或数字 ID。', true);
@@ -2243,7 +2493,7 @@ details summary{cursor:pointer;font-weight:600;color:#334155;font-size:13px}
     };
 
     GM_registerMenuCommand('打开 X NAS 下载工作台', () => {
-      $('.panel').classList.remove('hidden');
+      setPanelOpen(true);
       hydrateSettingsForm();
       refreshView();
     });
