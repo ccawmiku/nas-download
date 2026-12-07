@@ -1,4 +1,4 @@
-FROM node:26.13.1-bookworm-slim AS frontend-build
+FROM node:26.14.0-bookworm-slim AS frontend-build
 
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
@@ -6,7 +6,7 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-FROM mcr.microsoft.com/playwright/python:v1.65.2-noble
+FROM mcr.microsoft.com/playwright/python:v1.65.3-noble
 
 ARG APP_VERSION=v3.0.3
 
