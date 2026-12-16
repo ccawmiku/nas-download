@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X · NAS 下载工作台
 // @namespace    https://yaemiko.lol/nas-download
-// @version      1.3.4
+// @version      1.3.5
 // @description  拦截 X GraphQL 响应直接提取无水印原图与最高码率 MP4 直链，按推文/引用双重归档（方案 A），支持服务端 tweet_id 状态对账、连续已归档早停、流式推送、失败列表同步/自动重推与每日后台回执
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -1059,10 +1059,32 @@ nas:
       this.addEventListener('load', () => {
         try {
           const reqUrl = this.responseURL || this.__nasReqUrl || '';
+          const isTarget = isLikesGraphqlUrl(reqUrl) || isTweetDetailGraphqlUrl(reqUrl);
           const summary = summarizeGraphqlUrl(reqUrl);
-          if (this.status >= 200 && this.status < 300 && this.responseText) {
-            if (isLikesGraphqlUrl(reqUrl) || isTweetDetailGraphqlUrl(reqUrl)) {
-              const json = JSON.parse(this.responseText);
+          const shouldInspect =
+            isTarget || (summary.isGraphql && (isLikesPagePath(location.pathname) || initialBgRun));
+          if (!shouldInspect) return;
+          if (this.status < 200 || this.status >= 300) {
+            if (isTarget) {
+              debugLog('graphql:http_error', `xhr status=${this.status} path=${summary.path}`, 'error');
+            }
+            return;
+          }
+          if (isTarget) {
+            let json = null;
+            if (this.responseType === 'json') {
+              json = this.response;
+            } else if (!this.responseType || this.responseType === 'text') {
+              if (this.responseText) json = JSON.parse(this.responseText);
+            } else {
+              debugLog(
+                'graphql:unexpected_response_type',
+                `xhr responseType=${this.responseType} path=${summary.path}`,
+                'warn'
+              );
+              return;
+            }
+            if (json) {
               handleGraphqlCapture({
                 transport: 'xhr',
                 reqUrl,
@@ -1070,14 +1092,12 @@ nas:
                 reqLikesPath,
                 json,
               });
-            } else if (summary.isGraphql && (isLikesPagePath(location.pathname) || initialBgRun)) {
-              debugLog(
-                'graphql:ignored',
-                `xhr status=${this.status} op=${summary.opName || 'unknown'} path=${summary.path}`
-              );
             }
-          } else if (isLikesGraphqlUrl(reqUrl) || isTweetDetailGraphqlUrl(reqUrl)) {
-            debugLog('graphql:http_error', `xhr status=${this.status} path=${summary.path}`, 'error');
+          } else {
+            debugLog(
+              'graphql:ignored',
+              `xhr status=${this.status} op=${summary.opName || 'unknown'} path=${summary.path}`
+            );
           }
         } catch (err) {
           debugLog('hook:xhr_error', err?.message || String(err), 'error');
@@ -1592,7 +1612,7 @@ nas:
         if (!cfg.token) {
           throw new Error(NAS_SETUP_HINT);
         }
-        await waitForBgInitialState(8000);
+        await waitForBgInitialState(15000);
         if (/\/i\/flow\/login|\/login/.test(location.pathname)) {
           throw new Error('X 账号未登录或会话已失效，请在 Chrome 中重新登录 x.com');
         }
