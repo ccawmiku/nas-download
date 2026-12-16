@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X · NAS 下载工作台
 // @namespace    https://yaemiko.lol/nas-download
-// @version      1.3.3
+// @version      1.3.4
 // @description  拦截 X GraphQL 响应直接提取无水印原图与最高码率 MP4 直链，按推文/引用双重归档（方案 A），支持服务端 tweet_id 状态对账、连续已归档早停、流式推送、失败列表同步/自动重推与每日后台回执
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -62,11 +62,13 @@ nas:
     DAILY_STATE: 'nas_prod_x_daily_state',
     BG_RESULT: 'nas_prod_x_bg_result',
     ERROR_CACHE: 'nas_prod_x_error_cache',
+    DEBUG_LOG: 'nas_prod_x_debug_log',
   };
   const NAS_SETUP_HINT = '请先在脚本管理器的扩展面板配置 NAS 连接与推送令牌。';
 
   const MAX_ANCHORS = 5;
   const CHUNK_SIZE = 200;
+  const MAX_DEBUG_LOGS = 120;
 
   const isLikesGraphqlUrl = (url) =>
     /\/(?:i\/api\/)?graphql\/[^/]+\/Likes(?:[/?#]|$)/.test(String(url || ''));
@@ -742,6 +744,80 @@ nas:
     };
   };
 
+  const redactDebugText = (raw, secrets = []) => {
+    let out = String(raw ?? '');
+    for (const sec of Array.isArray(secrets) ? secrets : []) {
+      const s = String(sec || '').trim();
+      if (s) out = out.split(s).join('[已隐藏]');
+    }
+    out = out
+      .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[已隐藏]')
+      .replace(/((?:auth_token|ct0|x-nas-submit-token|cookie|token)\s*[:=]\s*["']?)[^\s"',;}]+/gi, '$1[已隐藏]');
+    return out.length > 500 ? `${out.slice(0, 500)}…` : out;
+  };
+
+  const summarizeGraphqlUrl = (rawUrl) => {
+    const text = String(rawUrl || '').trim();
+    const opMatch = text.match(/\/(?:i\/api\/)?graphql\/[^/]+\/([^/?#]+)/);
+    const isGraphql = /\/(?:i\/api\/)?graphql(?:\/|[?#]|$)/.test(text);
+    let path = text.split('#')[0];
+    try {
+      const u = new URL(text, 'https://x.com');
+      const keys = [...u.searchParams.keys()].slice(0, 6);
+      path = keys.length ? `${u.pathname}?keys=${keys.join(',')}` : u.pathname;
+    } catch {
+      path = path.split('?')[0];
+    }
+    return {
+      isGraphql,
+      opName: opMatch ? opMatch[1] : '',
+      path: path.slice(0, 180),
+    };
+  };
+
+  const summarizePayloadShape = (payload) => {
+    const topKeys = payload && typeof payload === 'object' ? Object.keys(payload).slice(0, 8) : [];
+    const dataObj = payload?.data && typeof payload.data === 'object' ? payload.data : null;
+    const dataKeys = dataObj ? Object.keys(dataObj).slice(0, 8) : [];
+    const userObj = dataObj?.user?.result || dataObj?.user_result?.result || null;
+    const userKeys = userObj && typeof userObj === 'object' ? Object.keys(userObj).slice(0, 8) : [];
+    const instructionCount = extractInstructionsFromPayload(payload).length;
+    return { topKeys, dataKeys, userKeys, instructionCount };
+  };
+
+  const appendDebugEntry = (existingLogs, entry, maxEntries = MAX_DEBUG_LOGS) => {
+    const list = Array.isArray(existingLogs) ? existingLogs.slice() : [];
+    const item = {
+      ts: entry?.ts || new Date().toISOString(),
+      source: String(entry?.source || 'queue'),
+      level: String(entry?.level || 'info'),
+      event: String(entry?.event || ''),
+      detail: String(entry?.detail || ''),
+    };
+    list.push(item);
+    const limit = Math.max(1, Number(maxEntries) || MAX_DEBUG_LOGS);
+    return list.length > limit ? list.slice(list.length - limit) : list;
+  };
+
+  const formatDebugReport = ({ logs = [], config = {}, dailyState = {}, pathname = '', capturedCount = 0 } = {}) => {
+    const lines = [
+      `=== X NAS 工作台诊断报告 ===`,
+      `生成时间: ${new Date().toISOString()}`,
+      `当前路径: ${pathname || '(unknown)'}`,
+      `已捕获推文: ${Number(capturedCount || 0)}`,
+      `调试模式: ${config?.debugMode ? '开启' : '关闭'}`,
+      `NAS 连接: host=${config?.host || '(empty)'} port=${config?.port || '(default)'} path=${config?.path || '/api/x/direct'} token=${config?.token ? '已配置' : '未配置'}`,
+      `采集参数: maxScrolls=${config?.maxScrolls ?? 60} maxBgScrolls=${config?.maxBgScrolls ?? 60} stopConsecutive=${config?.stopConsecutive ?? 15}`,
+      `后台目标: ${config?.bgTargetUrl || 'https://x.com/i/history/likes'} (dailyBgEnabled=${config?.dailyBgEnabled !== false})`,
+      `每日锁状态: lastSuccessDate=${dailyState?.lastSuccessDate || '-'} failDate=${dailyState?.failDate || '-'} failCount=${dailyState?.failCount ?? 0} lastError=${dailyState?.lastError || '-'}`,
+      `--- 最近日志 (${Array.isArray(logs) ? logs.length : 0} 条) ---`,
+    ];
+    for (const row of Array.isArray(logs) ? logs : []) {
+      lines.push(`[${row.ts || ''}] [${row.source || 'queue'}/${row.level || 'info'}] ${row.event || ''}${row.detail ? `: ${row.detail}` : ''}`);
+    }
+    return lines.join('\n');
+  };
+
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       STORAGE_KEYS,
@@ -754,6 +830,11 @@ nas:
       parseBgHash,
       installBgVisibilityBypass,
       computeScrollDelta,
+      redactDebugText,
+      summarizeGraphqlUrl,
+      summarizePayloadShape,
+      appendDebugEntry,
+      formatDebugReport,
       tweetIdFromUrl,
       toOrigImageUrl,
       extractMediaList,
@@ -771,6 +852,65 @@ nas:
     };
     return;
   }
+
+  const readSavedConfigRaw = () => {
+    try {
+      return typeof GM_getValue === 'function' ? GM_getValue(STORAGE_KEYS.CONFIG, {}) || {} : {};
+    } catch {
+      return {};
+    }
+  };
+  const readStoredSecrets = () => {
+    const out = [];
+    const saved = readSavedConfigRaw();
+    if (saved?.token) out.push(String(saved.token));
+    try {
+      if (typeof GM_getValue === 'function') {
+        const extToken = GM_getValue('nas.token', '');
+        if (extToken) out.push(String(extToken));
+      }
+    } catch {}
+    return out;
+  };
+  let debugWriteChain = Promise.resolve();
+  const isDebugEnabled = () => Boolean(readSavedConfigRaw()?.debugMode);
+  const readDebugLogs = () => {
+    try {
+      const list = typeof GM_getValue === 'function' ? GM_getValue(STORAGE_KEYS.DEBUG_LOG, []) : [];
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  };
+  const writeDebugLogsSync = (logs) => {
+    try {
+      if (typeof GM_setValue === 'function') GM_setValue(STORAGE_KEYS.DEBUG_LOG, logs);
+    } catch {}
+  };
+  const debugLog = (event, detail = '', level = 'info') => {
+    if (!isDebugEnabled()) return;
+    const safeDetail = redactDebugText(detail, readStoredSecrets());
+    const entry = {
+      ts: new Date().toISOString(),
+      source: initialBgRun ? `bg:${initialBgRun.runId}` : 'fg',
+      level,
+      event,
+      detail: safeDetail,
+    };
+    try {
+      console.debug(`[X-NAS-DEBUG] ${entry.event}`, safeDetail);
+    } catch {}
+    const next = appendDebugEntry(readDebugLogs(), entry);
+    writeDebugLogsSync(next);
+    debugWriteChain = debugWriteChain
+      .then(async () => {
+        if (typeof GM !== 'undefined' && typeof GM.setValues === 'function') {
+          await GM.setValues({ [STORAGE_KEYS.DEBUG_LOG]: next });
+        }
+      })
+      .catch(() => {});
+  };
+  const flushDebugLogs = () => debugWriteChain.catch(() => {});
 
   const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
   // document-start 阶段立刻锁定后台运行标志并注入可见性/rAF 补偿，防止 X SPA 改写 hash 或后台休眠暂停渲染
@@ -819,6 +959,51 @@ nas:
     }
   };
 
+  const handleGraphqlCapture = ({ transport, reqUrl, status, reqLikesPath, json }) => {
+    const summary = summarizeGraphqlUrl(reqUrl);
+    if (isLikesGraphqlUrl(reqUrl)) {
+      const { entries, bottomCursor } = parseLikesPayload(json);
+      const curLikesPath = isLikesPagePath(location.pathname) ? location.pathname : '';
+      if (reqLikesPath && curLikesPath && curLikesPath !== reqLikesPath) {
+        debugLog(
+          'graphql:dropped_path_mismatch',
+          `${transport} req=${reqLikesPath} cur=${curLikesPath} entries=${entries.length}`,
+          'warn'
+        );
+        return;
+      }
+      if (reqLikesPath && reqLikesPath !== activeLikesPath) {
+        debugLog('cache:reset_on_req', `${activeLikesPath || '(empty)'} -> ${reqLikesPath}`);
+        resetLikesCache(reqLikesPath);
+      }
+      if (bottomCursor) cursors.push(bottomCursor);
+      likesGraphqlCount += 1;
+      ingestLikesTweets(entries, reqLikesPath);
+      const shapeSuffix = entries.length === 0 ? ` shape=${JSON.stringify(summarizePayloadShape(json))}` : '';
+      debugLog(
+        'graphql:likes',
+        `${transport} status=${status} entries=${entries.length} total=${likesOrder.length} cursor=${Boolean(bottomCursor)} reqs=${likesGraphqlCount}${shapeSuffix}`,
+        entries.length === 0 ? 'warn' : 'info'
+      );
+      return;
+    }
+    if (isTweetDetailGraphqlUrl(reqUrl)) {
+      const entries = parseTweetDetailPayload(json);
+      ingestDetailTweets(entries);
+      debugLog(
+        'graphql:detail',
+        `${transport} status=${status} entries=${entries.length} total=${detailOrder.length}`
+      );
+      return;
+    }
+    if (summary.isGraphql && (isLikesPagePath(location.pathname) || initialBgRun)) {
+      debugLog(
+        'graphql:ignored',
+        `${transport} status=${status} op=${summary.opName || 'unknown'} path=${summary.path}`
+      );
+    }
+  };
+
   // document-start Hook: 隔离捕获 /Likes 与 TweetDetail GraphQL 响应，避免 SPA 跳转串台
   const rawFetch = pageWin.fetch;
   if (typeof rawFetch === 'function') {
@@ -827,22 +1012,36 @@ nas:
       const response = await rawFetch.apply(this, args);
       try {
         const reqUrl = typeof args[0] === 'string' ? args[0] : args[0]?.url || response?.url || '';
-        if (isLikesGraphqlUrl(reqUrl)) {
-          response.clone().json().then((json) => {
-            const { entries, bottomCursor } = parseLikesPayload(json);
-            const curLikesPath = isLikesPagePath(location.pathname) ? location.pathname : '';
-            if (reqLikesPath && curLikesPath && curLikesPath !== reqLikesPath) return;
-            if (reqLikesPath && reqLikesPath !== activeLikesPath) resetLikesCache(reqLikesPath);
-            if (bottomCursor) cursors.push(bottomCursor);
-            likesGraphqlCount += 1;
-            ingestLikesTweets(entries, reqLikesPath);
-          }).catch(() => {});
-        } else if (isTweetDetailGraphqlUrl(reqUrl)) {
-          response.clone().json().then((json) => {
-            ingestDetailTweets(parseTweetDetailPayload(json));
-          }).catch(() => {});
+        const summary = summarizeGraphqlUrl(reqUrl);
+        if (isLikesGraphqlUrl(reqUrl) || isTweetDetailGraphqlUrl(reqUrl)) {
+          if (!response.ok) {
+            debugLog('graphql:http_error', `fetch status=${response.status} path=${summary.path}`, 'error');
+          } else {
+            response
+              .clone()
+              .json()
+              .then((json) => {
+                handleGraphqlCapture({
+                  transport: 'fetch',
+                  reqUrl,
+                  status: response.status,
+                  reqLikesPath,
+                  json,
+                });
+              })
+              .catch((err) => {
+                debugLog('graphql:parse_error', `fetch ${summary.path}: ${err?.message || err}`, 'error');
+              });
+          }
+        } else if (summary.isGraphql && (isLikesPagePath(location.pathname) || initialBgRun)) {
+          debugLog(
+            'graphql:ignored',
+            `fetch status=${response.status} op=${summary.opName || 'unknown'} path=${summary.path}`
+          );
         }
-      } catch {}
+      } catch (err) {
+        debugLog('hook:fetch_error', err?.message || String(err), 'error');
+      }
       return response;
     };
   }
@@ -860,26 +1059,38 @@ nas:
       this.addEventListener('load', () => {
         try {
           const reqUrl = this.responseURL || this.__nasReqUrl || '';
+          const summary = summarizeGraphqlUrl(reqUrl);
           if (this.status >= 200 && this.status < 300 && this.responseText) {
-            if (isLikesGraphqlUrl(reqUrl)) {
+            if (isLikesGraphqlUrl(reqUrl) || isTweetDetailGraphqlUrl(reqUrl)) {
               const json = JSON.parse(this.responseText);
-              const { entries, bottomCursor } = parseLikesPayload(json);
-              const curLikesPath = isLikesPagePath(location.pathname) ? location.pathname : '';
-              if (reqLikesPath && curLikesPath && curLikesPath !== reqLikesPath) return;
-              if (reqLikesPath && reqLikesPath !== activeLikesPath) resetLikesCache(reqLikesPath);
-              if (bottomCursor) cursors.push(bottomCursor);
-              likesGraphqlCount += 1;
-              ingestLikesTweets(entries, reqLikesPath);
-            } else if (isTweetDetailGraphqlUrl(reqUrl)) {
-              const json = JSON.parse(this.responseText);
-              ingestDetailTweets(parseTweetDetailPayload(json));
+              handleGraphqlCapture({
+                transport: 'xhr',
+                reqUrl,
+                status: this.status,
+                reqLikesPath,
+                json,
+              });
+            } else if (summary.isGraphql && (isLikesPagePath(location.pathname) || initialBgRun)) {
+              debugLog(
+                'graphql:ignored',
+                `xhr status=${this.status} op=${summary.opName || 'unknown'} path=${summary.path}`
+              );
             }
+          } else if (isLikesGraphqlUrl(reqUrl) || isTweetDetailGraphqlUrl(reqUrl)) {
+            debugLog('graphql:http_error', `xhr status=${this.status} path=${summary.path}`, 'error');
           }
-        } catch {}
+        } catch (err) {
+          debugLog('hook:xhr_error', err?.message || String(err), 'error');
+        }
       });
       return RawXhrSend.apply(this, args);
     };
   }
+
+  debugLog(
+    'hook:init',
+    `mode=${initialBgRun ? `bg:${initialBgRun.runId}` : 'fg'} path=${location.pathname} fetchHook=${typeof rawFetch === 'function'} xhrHook=${Boolean(RawXhrOpen && RawXhrSend)} visibilityBypass=${Boolean(initialBgRun)}`
+  );
 
   const defaultConfig = () => ({
     host: '192.168.1.20',
@@ -892,6 +1103,7 @@ nas:
     flushBatchSize: 30,
     dailyBgEnabled: true,
     autoRetryErrorDetail: true,
+    debugMode: false,
     bgTargetUrl: 'https://x.com/i/history/likes',
   });
 
@@ -1372,6 +1584,10 @@ nas:
       let anchorUpdated = false;
       let acct = '';
       let totalDiscovered = 0;
+      debugLog(
+        'bg:start',
+        `runId=${bgRun.runId} path=${location.pathname} hasToken=${Boolean(cfg.token)} maxBgScrolls=${cfg.maxBgScrolls || 60} stop=${cfg.stopConsecutive ?? 15}`
+      );
       try {
         if (!cfg.token) {
           throw new Error(NAS_SETUP_HINT);
@@ -1381,6 +1597,10 @@ nas:
           throw new Error('X 账号未登录或会话已失效，请在 Chrome 中重新登录 x.com');
         }
         acct = accountScopeKey();
+        debugLog(
+          'bg:initial_ready',
+          `acct=${acct} path=${location.pathname} cached=${getOrderedTweets().length} reqs=${likesGraphqlCount}`
+        );
         const cutoff = getCutoff(acct);
         const maxScrolls = Math.max(1, Math.min(1000, Number(cfg.maxBgScrolls || 60)));
         const stopThreshold = Math.max(0, Number(cfg.stopConsecutive ?? 15));
@@ -1519,7 +1739,14 @@ nas:
             curCount === prevCount && curReqCount === prevReqCount && (atBottom || !moved)
               ? stableTicks + 1
               : 0;
-          if (stableTicks >= 4) break;
+          debugLog(
+            'bg:scroll_step',
+            `step=${step + 1}/${maxScrolls} prev=${prevCount} cur=${curCount} reqs=${prevReqCount}->${curReqCount} moved=${moved} atBottom=${atBottom} stable=${stableTicks}`
+          );
+          if (stableTicks >= 4) {
+            debugLog('bg:scroll_idle_stop', `stableTicks=${stableTicks} cur=${curCount}`);
+            break;
+          }
         }
 
         await syncNewTweetsAndFlush(true);
@@ -1579,6 +1806,10 @@ nas:
           },
           { strict: true }
         );
+        debugLog(
+          'bg:finish',
+          `status=ok discovered=${totalDiscovered} submitted=${totalSubmitted} accepted=${totalAccepted} skipped=${totalSkipped}`
+        );
         await writeBgResult({
           runId: bgRun.runId,
           platform: 'x',
@@ -1593,6 +1824,7 @@ nas:
         });
       } catch (err) {
         const msg = err?.message || String(err);
+        debugLog('bg:error', msg, 'error');
         await reportToNas(cfg, {
           source_mode: 'bg',
           run_id: bgRun.runId,
@@ -1610,6 +1842,7 @@ nas:
           finishedAt: new Date().toISOString(),
         });
       } finally {
+        await flushDebugLogs();
         // 先留足扩展存储同步时间，再在标签页内自关兜底，避免后台标签长期残留
         await sleep(1200);
         try { window.onbeforeunload = null; } catch {}
@@ -1921,6 +2154,19 @@ a { color: var(--ui-accent); text-underline-offset: 2px; }
     <div id="x-error-list" class="list"></div>
   </section>
 
+  <section class="box hidden" id="diagnostics" tabindex="-1">
+    <div class="row spread">
+      <h3>调试诊断</h3>
+      <div class="row">
+        <button id="refresh-debug-log" class="quiet">刷新</button>
+        <button id="copy-debug-log" class="quiet">复制报告</button>
+        <button id="clear-debug-log" class="quiet">清空</button>
+      </div>
+    </div>
+    <div class="muted" id="debug-summary"></div>
+    <pre id="debug-log" class="cut" style="max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--ui-mono);margin:0"></pre>
+  </section>
+
   <details class="box" id="configuration">
     <summary>采集与每日后台设置</summary>
     <p class="muted">请在脚本管理器的扩展面板配置 NAS 连接与推送令牌。</p>
@@ -1933,6 +2179,7 @@ a { color: var(--ui-accent); text-underline-offset: 2px; }
     </div>
     <label class="field">后台赞过页目标网址<input id="cfg-bg-url" placeholder="https://x.com/i/history/likes"></label>
     <div class="row spread"><label class="row"><input id="cfg-bg-enabled" type="checkbox" style="width:auto">启用每日一次后台自动检查</label><button id="clear-daily-lock" class="quiet">重置今日锁</button></div>
+    <label class="row"><input id="cfg-debug-mode" type="checkbox" style="width:auto">启用调试模式（记录前后台详细诊断日志）</label>
     <div class="row">
       <button id="save-cfg" class="primary grow">保存设置</button>
       <button id="test-conn" class="grow">测试推送连通性</button>
@@ -2075,6 +2322,20 @@ a { color: var(--ui-accent); text-underline-offset: 2px; }
         rowDiv.append(head, desc, btnRow);
         errListEl.append(rowDiv);
       }
+
+      const showDiag = Boolean(cfg.debugMode);
+      $('#diagnostics').classList.toggle('hidden', !showDiag);
+      if (showDiag) {
+        const logs = readDebugLogs();
+        $('#debug-summary').textContent = `已记录 ${logs.length} 条脱敏日志（前后台共享，上限 ${MAX_DEBUG_LOGS} 条）`;
+        $('#debug-log').textContent = logs.length
+          ? logs
+              .slice()
+              .reverse()
+              .map((row) => `[${row.ts || ''}] [${row.source || 'fg'}/${row.level || 'info'}] ${row.event || ''}${row.detail ? `: ${row.detail}` : ''}`)
+              .join('\n')
+          : '暂无调试日志。刷新点赞页或执行自动加载/后台测试后将自动记录。';
+      }
     };
 
     const hydrateSettingsForm = () => {
@@ -2085,6 +2346,7 @@ a { color: var(--ui-accent); text-underline-offset: 2px; }
       $('#cfg-bg-url').value = cfg.bgTargetUrl;
       $('#cfg-bg-enabled').checked = cfg.dailyBgEnabled !== false;
       $('#cfg-auto-retry-error').checked = cfg.autoRetryErrorDetail !== false;
+      $('#cfg-debug-mode').checked = Boolean(cfg.debugMode);
     };
 
     const setPanelOpen = (open) => {
@@ -2139,9 +2401,14 @@ a { color: var(--ui-accent); text-underline-offset: 2px; }
       const statesCache = {};
       let idle = 0;
       try {
+        debugLog(
+          'fg:scroll_start',
+          `path=${location.pathname} initial=${getLikesTweets().length} maxScrolls=${maxManualScrolls} stop=${stopThreshold}`
+        );
         for (let step = 0; step < maxManualScrolls && scrolling; step += 1) {
           const ordered = getLikesTweets();
           if (cutoff && ordered.some((t) => t.id === cutoff)) {
+            debugLog('fg:scroll_stop', `reason=cutoff cached=${ordered.length}`);
             setStatus(`已滚动命中手动截止位置，共缓存 ${ordered.length} 条。`);
             break;
           }
@@ -2159,6 +2426,10 @@ a { color: var(--ui-accent); text-underline-offset: 2px; }
             const evalRes = evaluateReconcileStop(ordered, statesCache, stopThreshold);
             statusExtra = ` · 待推 ${evalRes.toPush.length} · 连续已归档 ${evalRes.consecutiveSettled}/${stopThreshold}`;
             if (evalRes.shouldStop) {
+              debugLog(
+                'fg:scroll_stop',
+                `reason=reconcile_early_stop consecutive=${evalRes.consecutiveSettled}/${stopThreshold} cached=${ordered.length}`
+              );
               setStatus(`已命中连续 ${stopThreshold} 条 NAS 已归档记录，停止加载（共 ${ordered.length} 条）。`);
               break;
             }
@@ -2169,14 +2440,20 @@ a { color: var(--ui-accent); text-underline-offset: 2px; }
           await sleep(atBottom ? 1600 : 700);
           const after = getLikesTweets().length;
           idle = after === before && likesGraphqlCount === prevReq && (atBottom || !moved) ? idle + 1 : 0;
+          debugLog(
+            'fg:scroll_step',
+            `step=${step + 1} before=${before} after=${after} reqs=${prevReq}->${likesGraphqlCount} moved=${moved} atBottom=${atBottom} idle=${idle}`
+          );
           setStatus(`正在加载点赞列表…第 ${step + 1} 次滚动，已捕获 ${after} 条推文${statusExtra}`);
           refreshView();
           if (idle >= 5) {
+            debugLog('fg:scroll_stop', `reason=idle idle=${idle} cached=${after}`);
             setStatus(`连续多次无新增推文，停止自动加载（共 ${after} 条${statusExtra}）。`);
             break;
           }
         }
       } catch (e) {
+        debugLog('fg:scroll_error', e?.message || String(e), 'error');
         setStatus(e.message || String(e), true);
       } finally {
         scrolling = false;
@@ -2205,6 +2482,7 @@ a { color: var(--ui-accent); text-underline-offset: 2px; }
         const evalRes = evaluateReconcileStop(scoped, states, 0);
         const toPush = evalRes.toPush;
         if (!toPush.length) {
+          debugLog('fg:push_empty', `scoped=${scoped.length} checkIds=${checkIds.length}`);
           await reportToNas(cfg, {
             source_mode: 'workbench',
             account: acct,
@@ -2227,10 +2505,15 @@ a { color: var(--ui-accent); text-underline-offset: 2px; }
             [STORAGE_KEYS.ANCHORS_PREFIX + acct]: nextAnchors(scoped, getAnchors(acct)),
           });
         }
+        debugLog(
+          'fg:push_result',
+          `scoped=${scoped.length} toPush=${toPush.length} submitted=${res.submitted} accepted=${res.accepted} skipped=${res.skipped}`
+        );
         setStatus(
           `发送成功！对账 ${scoped.length} 条 → 待推 ${toPush.length} 条 · 清单 ${res.submitted} 组 · NAS 接收 ${res.accepted} · 重复跳过 ${res.skipped} · 异常直链 ${res.unresolvable}`
         );
       } catch (e) {
+        debugLog('fg:push_error', e?.message || String(e), 'error');
         setStatus(e.message || String(e), true);
       } finally {
         busy = false;
@@ -2374,7 +2657,12 @@ a { color: var(--ui-accent); text-underline-offset: 2px; }
           `后台运行结束：${result.status} (${result.reason || ''}) · 已接收 ${result.itemCount || 0}`,
           result.status !== 'ok'
         );
+        debugLog(
+          'fg:bg_run_result',
+          `runId=${runId} status=${result.status} reason=${result.reason || ''} itemCount=${result.itemCount || 0}`
+        );
       } catch (e) {
+        debugLog('fg:bg_run_error', `runId=${runId} error=${e?.message || e}`, 'error');
         setStatus(e.message || String(e), true);
       } finally {
         const closeTabSafe = () => {
@@ -2395,10 +2683,50 @@ a { color: var(--ui-accent); text-underline-offset: 2px; }
         bgTargetUrl: $('#cfg-bg-url').value.trim() || 'https://x.com/i/history/likes',
         dailyBgEnabled: $('#cfg-bg-enabled').checked,
         autoRetryErrorDetail: $('#cfg-auto-retry-error').checked,
+        debugMode: $('#cfg-debug-mode').checked,
       });
       cfg = loadConfig();
+      if (cfg.debugMode) debugLog('config:saved', `path=${location.pathname}`);
       refreshView();
       setStatus('采集与每日后台设置已保存。');
+    };
+
+    $('#cfg-debug-mode').onchange = async () => {
+      const enabled = $('#cfg-debug-mode').checked;
+      await savePreferences({ debugMode: enabled });
+      cfg = loadConfig();
+      if (enabled) debugLog('debug:enabled', `path=${location.pathname} cached=${getOrderedTweets().length}`);
+      refreshView();
+      setStatus(enabled ? '已启用调试模式，后续请求与后台运行将自动记录脱敏日志。' : '已关闭调试模式。');
+    };
+
+    $('#refresh-debug-log').onclick = () => {
+      refreshView();
+      setStatus('已刷新调试诊断日志。');
+    };
+
+    $('#clear-debug-log').onclick = async () => {
+      writeDebugLogsSync([]);
+      await gmSetAll({ [STORAGE_KEYS.DEBUG_LOG]: [] });
+      refreshView();
+      setStatus('已清空调试诊断日志。');
+    };
+
+    $('#copy-debug-log').onclick = async () => {
+      cfg = loadConfig();
+      const report = formatDebugReport({
+        logs: readDebugLogs(),
+        config: cfg,
+        dailyState: GM_getValue(STORAGE_KEYS.DAILY_STATE, {}),
+        pathname: location.pathname,
+        capturedCount: getOrderedTweets().length,
+      });
+      try {
+        await navigator.clipboard.writeText(report);
+        setStatus('已复制脱敏诊断报告到剪贴板。');
+      } catch {
+        setStatus('剪贴板写入受限，请直接全选诊断框内容复制。', true);
+      }
     };
 
     $('#clear-daily-lock').onclick = async () => {
@@ -2505,6 +2833,7 @@ a { color: var(--ui-accent); text-underline-offset: 2px; }
         document.body.append(host);
       }
       if (isLikesPagePath(location.pathname) && location.pathname !== activeLikesPath) {
+        debugLog('cache:reset_path_change', `${activeLikesPath || '(empty)'} -> ${location.pathname} prevCount=${likesOrder.length}`);
         resetLikesCache(location.pathname);
       }
       checkAutoRetryDetailTweet().catch(() => {});

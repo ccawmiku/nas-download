@@ -339,3 +339,46 @@ test('safeSliceText avoids lone UTF-16 surrogates on Emoji truncation and xBg sc
   assert.equal(errUrl, 'http://192.168.1.20:14001/api/browser-push/errors?platform=x&limit=200');
   assert.equal(errUrl.includes('%3F'), false);
 });
+
+test('debug mode redacts secrets, summarizes GraphQL URLs/payloads, bounds ring buffer, and formats report', () => {
+  const secret = 'my-super-secret-token-123';
+  const redacted = xQueue.redactDebugText(
+    `Bearer abcdefg token=${secret} cookie=auth_token=xyz999`,
+    [secret]
+  );
+  assert.equal(redacted.includes(secret), false);
+  assert.equal(redacted.includes('abcdefg'), false);
+  assert.match(redacted, /\[已隐藏\]/);
+  assert.equal(xBg.redactDebugText(`err=${secret}`, [secret]).includes(secret), false);
+
+  const gql = xQueue.summarizeGraphqlUrl('https://x.com/i/api/graphql/abcHash/UserLikes?variables=%7B%7D&features=%7B%7D');
+  assert.equal(gql.isGraphql, true);
+  assert.equal(gql.opName, 'UserLikes');
+  assert.equal(gql.path, '/i/api/graphql/abcHash/UserLikes?keys=variables,features');
+
+  const shape = xQueue.summarizePayloadShape(buildMockLikesResponse());
+  assert.deepEqual(shape.topKeys, ['data']);
+  assert.deepEqual(shape.dataKeys, ['user']);
+  assert.equal(shape.instructionCount, 1);
+
+  let ring = [];
+  for (let i = 1; i <= 5; i += 1) {
+    ring = xQueue.appendDebugEntry(ring, {ts: `t${i}`, source: 'fg', level: 'info', event: 'ev', detail: `#${i}`}, 3);
+  }
+  assert.deepEqual(ring.map((r) => r.detail), ['#3', '#4', '#5']);
+
+  const bgRing = xBg.appendDebugEntry([], {ts: 'b1', event: 'sched:start', detail: 'ok'}, 5);
+  assert.equal(bgRing[0].source, 'bg-cron');
+
+  const report = xQueue.formatDebugReport({
+    logs: ring,
+    config: {host: '192.168.1.20', port: '14001', token: secret, debugMode: true},
+    dailyState: {lastSuccessDate: '2026-12-16', failCount: 0},
+    pathname: '/i/history/likes',
+    capturedCount: 20,
+  });
+  assert.equal(report.includes(secret), false);
+  assert.match(report, /token=已配置/);
+  assert.match(report, /调试模式: 开启/);
+  assert.match(report, /#5/);
+});

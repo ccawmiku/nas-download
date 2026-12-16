@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X · 每日一次 NAS 后台自动采集
 // @namespace    https://yaemiko.lol/nas-download
-// @version      1.1.1
+// @version      1.1.2
 // @description  每天自动执行一次 X 点赞增量直推 NAS（采用原生 once 每日锁 + 手动运行一次必执行，支持按滚动上限动态调整超时、NAS 接口回执轮询与失败自动重试）
 // @crontab      * * once * *
 // @storageName  nas_prod_x_v1
@@ -28,6 +28,32 @@
     CONFIG: 'nas_prod_x_config_v1',
     DAILY_STATE: 'nas_prod_x_daily_state',
     BG_RESULT: 'nas_prod_x_bg_result',
+    DEBUG_LOG: 'nas_prod_x_debug_log',
+  };
+
+  const MAX_DEBUG_LOGS = 120;
+  const redactDebugText = (raw, secrets = []) => {
+    let out = String(raw ?? '');
+    for (const sec of Array.isArray(secrets) ? secrets : []) {
+      const s = String(sec || '').trim();
+      if (s) out = out.split(s).join('[已隐藏]');
+    }
+    out = out
+      .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[已隐藏]')
+      .replace(/((?:auth_token|ct0|x-nas-submit-token|cookie|token)\s*[:=]\s*["']?)[^\s"',;}]+/gi, '$1[已隐藏]');
+    return out.length > 500 ? `${out.slice(0, 500)}…` : out;
+  };
+  const appendDebugEntry = (existingLogs, entry, maxEntries = MAX_DEBUG_LOGS) => {
+    const list = Array.isArray(existingLogs) ? existingLogs.slice() : [];
+    list.push({
+      ts: entry?.ts || new Date().toISOString(),
+      source: String(entry?.source || 'bg-cron'),
+      level: String(entry?.level || 'info'),
+      event: String(entry?.event || ''),
+      detail: String(entry?.detail || ''),
+    });
+    const limit = Math.max(1, Number(maxEntries) || MAX_DEBUG_LOGS);
+    return list.length > limit ? list.slice(list.length - limit) : list;
   };
 
   const DEFAULT_MAX_DAILY_FAILS = 3;
@@ -107,6 +133,8 @@
       shouldRunDailyBg,
       markDailySuccess,
       markDailyFailure,
+      redactDebugText,
+      appendDebugEntry,
     };
     return;
   }
@@ -242,20 +270,41 @@
 
   return (async () => {
     const config = {...await getValue(STORAGE_KEYS.CONFIG, {})};
-    if (GM_getValue('nas.enabled', false) === true) {
+    const nasEnabled = GM_getValue('nas.enabled', false) === true;
+    if (nasEnabled) {
       config.host = String(GM_getValue('nas.host', '')).trim();
       config.port = String(GM_getValue('nas.port', '')).trim();
       config.token = config.host ? String(GM_getValue('nas.token', '')).trim() : '';
     }
     const dailyState = await getValue(STORAGE_KEYS.DAILY_STATE, {});
+    const debugLog = async (event, detail = '', level = 'info') => {
+      if (!config?.debugMode) return;
+      try {
+        const cur = await getValue(STORAGE_KEYS.DEBUG_LOG, []);
+        const next = appendDebugEntry(cur, {
+          source: 'bg-cron',
+          level,
+          event,
+          detail: redactDebugText(detail, [config?.token]),
+        });
+        await setValues({ [STORAGE_KEYS.DEBUG_LOG]: next });
+      } catch {}
+    };
+
+    await debugLog(
+      'sched:start',
+      `nasEnabled=${nasEnabled} hasToken=${Boolean(config?.token)} target=${config?.bgTargetUrl || 'default'} failDate=${dailyState?.failDate || '-'} failCount=${dailyState?.failCount || 0}`
+    );
 
     if (!config?.token) {
       log('[X-NAS-BG] skipped:no_nas_token');
+      await debugLog('sched:skipped', 'no_nas_token', 'warn');
       return 'skipped:no_nas_token';
     }
     const decision = shouldRunDailyBg({ config, nowMs: Date.now() });
     if (!decision.run) {
       log(`[X-NAS-BG] skipped:${decision.reason}`);
+      await debugLog('sched:skipped', decision.reason, 'warn');
       return `skipped:${decision.reason}`;
     }
 
@@ -269,6 +318,7 @@
 
     try {
       const timeoutMs = computeTabTimeout(config);
+      await debugLog('sched:tab_open', `runId=${runId} timeoutMs=${timeoutMs} url=${decision.targetUrl}`);
       const result = await awaitBgResult({
         config,
         storageKey: STORAGE_KEYS.BG_RESULT,
@@ -288,6 +338,7 @@
           [STORAGE_KEYS.DAILY_STATE]: markDailySuccess(latestState, Date.now(), summary),
         });
         log(`[X-NAS-BG] ok:${summary}`);
+        await debugLog('sched:ok', summary);
         if (Number(result.itemCount || 0) > 0) {
           notify('X 今日自动同步完成', `已向 NAS 提交 ${result.itemCount} 条新推文清单。`);
         }
@@ -302,6 +353,7 @@
         [STORAGE_KEYS.DAILY_STATE]: markDailyFailure(latestState, Date.now(), msg),
       });
       log(`[X-NAS-BG] failed:${msg}`);
+      await debugLog('sched:failed', `${msg} allowRetry=${allowRetry}`, 'error');
       notify('X 自动同步异常', msg);
       if (allowRetry && typeof CATRetryError === 'function') {
         throw new CATRetryError(msg, RETRY_COOLDOWN_MS / 1000);
