@@ -742,6 +742,193 @@ def f2_already_downloaded(captured):
     )
 
 
+def _live_video_url_candidates(image):
+    if not isinstance(image, dict):
+        return []
+    video = image.get("video")
+    if not isinstance(video, dict):
+        return []
+    play_addr = video.get("play_addr") or {}
+    urls = play_addr.get("url_list") or []
+    return list(dict.fromkeys(u for u in urls if isinstance(u, str) and u))
+
+
+def _install_f2_douyin_compat():
+    """Patch pinned f2 runtime bugs affecting Douyin media & live-photo downloads.
+
+    1. f2.utils.http.utils.get_content_length builds ``optimized_headers``
+       (including Referer/User-Agent/Cookie) but forgets to pass them to
+       httpx.AsyncClient, causing CDNs like v26-web.douyinvod.com to return 403.
+    2. f2.apps.douyin.filter.*.images_video only keeps ``url_list[0]`` instead
+       of all candidate URLs, preventing fallback when the first CDN fails.
+    """
+    try:
+        import httpx
+        from f2.utils.http import utils as http_utils
+    except Exception:
+        http_utils = None
+        httpx = None
+
+    if http_utils is not None and httpx is not None:
+        orig_gcl = getattr(http_utils, "get_content_length", None)
+        if orig_gcl is not None and not getattr(
+            orig_gcl, "_nas_download_headers_patched", False
+        ):
+
+            async def _get_content_length_with_headers(
+                url: str,
+                headers=None,
+                proxies=None,
+                max_retries: int = 3,
+                verify=True,
+                mounts=None,
+                trust_env: bool = True,
+            ) -> int:
+                transport = None
+                if mounts is None:
+                    proxies = proxies or {}
+                    proxy_url = (
+                        proxies.get("http://")
+                        or proxies.get("https://")
+                        or proxies.get("all://")
+                    )
+                    if proxy_url:
+                        transport = httpx.AsyncHTTPTransport(
+                            retries=2, proxy=proxy_url, verify=verify
+                        )
+
+                timeout_config = httpx.Timeout(
+                    connect=10.0, read=30.0, write=10.0, pool=10.0
+                )
+                optimized_headers = {
+                    "Accept": "*/*",
+                    "Accept-Encoding": "identity;q=1, *;q=0",
+                    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8,en-GB;q=0.7,en-US;q=0.6",
+                    "Cache-Control": "no-cache",
+                }
+                if headers:
+                    optimized_headers.update(
+                        {k: v for k, v in headers.items() if v is not None}
+                    )
+
+                logger = getattr(http_utils, "logger", None)
+                async with httpx.AsyncClient(
+                    headers=optimized_headers,
+                    timeout=timeout_config,
+                    transport=transport,
+                    mounts=mounts,
+                    trust_env=trust_env,
+                    verify=verify,
+                    follow_redirects=True,
+                    limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
+                ) as aclient:
+                    for attempt in range(max_retries):
+                        try:
+                            response = await aclient.head(url)
+                            response.raise_for_status()
+                            content_length = response.headers.get("Content-Length")
+                            if content_length and int(content_length) > 0:
+                                return int(content_length)
+                            break
+                        except (
+                            httpx.TimeoutException,
+                            httpx.ConnectTimeout,
+                            httpx.ReadTimeout,
+                        ):
+                            if attempt < max_retries - 1:
+                                await asyncio.sleep((attempt + 1) * 2)
+                                continue
+                            break
+                        except httpx.HTTPStatusError as e:
+                            if e.response.status_code in (403, 404, 405):
+                                break
+                            if attempt < max_retries - 1:
+                                await asyncio.sleep((attempt + 1) * 2)
+                                continue
+                            break
+                        except Exception:
+                            if attempt < max_retries - 1:
+                                await asyncio.sleep((attempt + 1) * 2)
+                                continue
+                            break
+
+                    try:
+                        async with aclient.stream("GET", url) as response:
+                            response.raise_for_status()
+                            content_length = response.headers.get("Content-Length")
+                            if content_length and int(content_length) > 0:
+                                return int(content_length)
+                            return 0
+                    except Exception as e:
+                        if logger is not None:
+                            logger.error(f"GET Stream请求也失败：{url}，错误：{e}")
+                        hint = getattr(http_utils, "_hint_cdn_denied", None)
+                        if callable(hint):
+                            hint(e)
+                        return 0
+
+            _get_content_length_with_headers._nas_download_headers_patched = True
+            http_utils.get_content_length = _get_content_length_with_headers
+            try:
+                from f2.dl import base_downloader
+
+                base_downloader.get_content_length = _get_content_length_with_headers
+            except Exception:
+                pass
+
+    try:
+        from f2.apps.douyin import filter as dy_filter
+    except Exception:
+        return
+
+    def _extract_nested(self, jsonpath_expr, *, empty_value):
+        images_list = self._get_list_attr_value(jsonpath_expr)
+        if not images_list:
+            return []
+        result = []
+        for images in images_list:
+            if not images:
+                result.append(empty_value)
+                continue
+            result.append(
+                [c for img in images if (c := _live_video_url_candidates(img))]
+            )
+        return result
+
+    def _post_detail_images_video(self):
+        detail = self._data.get("aweme_detail") if isinstance(self._data, dict) else None
+        images = (detail or {}).get("images") or []
+        return [c for img in images if (c := _live_video_url_candidates(img))]
+
+    list_specs = (
+        ("UserPostFilter", "$.aweme_list[*].images", []),
+        ("FriendFeedFilter", "$.data[*].aweme.images", None),
+        ("HomePostSearchFilter", "$.aweme_list[*].item.images", None),
+    )
+    for cls_name, expr, empty_value in list_specs:
+        cls = getattr(dy_filter, cls_name, None)
+        if cls is None:
+            continue
+        prop = cls.__dict__.get("images_video")
+        if getattr(getattr(prop, "fget", None), "_nas_download_urls_patched", False):
+            continue
+
+        def _getter(self, _expr=expr, _empty=empty_value):
+            return _extract_nested(self, _expr, empty_value=_empty)
+
+        _getter._nas_download_urls_patched = True
+        cls.images_video = property(_getter)
+
+    detail_cls = getattr(dy_filter, "PostDetailFilter", None)
+    if detail_cls is not None:
+        prop = detail_cls.__dict__.get("images_video")
+        if not getattr(
+            getattr(prop, "fget", None), "_nas_download_urls_patched", False
+        ):
+            _post_detail_images_video._nas_download_urls_patched = True
+            detail_cls.images_video = property(_post_detail_images_video)
+
+
 async def f2_job(job):
     mod = module("douyin")
     config = mod.load_config(CONFIG_PATHS["douyin"])
@@ -754,6 +941,7 @@ async def f2_job(job):
         encoding="utf-8",
     )
     os.chdir(state_dir)
+    _install_f2_douyin_compat()
     from f2.apps.douyin.handler import DouyinHandler
     from f2.apps.douyin.utils import SecUserIdFetcher, AwemeIdFetcher, ClientConfManager
     from f2.apps.douyin.db import AsyncUserDB
